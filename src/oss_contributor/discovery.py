@@ -1,9 +1,10 @@
 from datetime import UTC, datetime
 from itertools import islice
 
-from .analysis import observe, read_rules
-from .github import DiscoveryError, repository
-from .storage import save
+from .analysis import observe
+from .github import DiscoveryError, GitHubStatus, repository
+from .policies import read_rules
+from .storage import cached_open, save
 
 
 def scan_repo(api, conn, repo, languages, labels, limit):
@@ -18,9 +19,24 @@ def scan_repo(api, conn, repo, languages, labels, limit):
     issues = list(
         islice((i for i in stream if "pull_request" not in i and i["state"] == "open"), limit)
     )
-    if issues:
+    seen = {issue["number"] for issue in issues}
+    cached = list(islice((i for i in cached_open(conn, repo) if i.number not in seen), limit))
+    if issues or cached:
         rules = read_rules(api, repo, metadata)
-        save(conn, [observe(api, repo, issue, rules, checked) for issue in issues])
+        records = [observe(api, repo, issue, rules, checked) for issue in issues]
+        for previous in cached:
+            try:
+                raw = api.get(f"/repos/{repo}/issues/{previous.number}").json()
+            except GitHubStatus as exc:
+                if exc.status not in {404, 410}:
+                    raise
+                record = previous.model_copy(
+                    update={"state": "unavailable", "checked": checked, "rules": rules}
+                )
+            else:
+                record = observe(api, repo, raw, rules, checked)
+            records.append(record)
+        save(conn, records)
     return len(issues)
 
 
@@ -50,7 +66,7 @@ def handoff(issue, policy_reviewed, availability_reviewed):
         raise DiscoveryError(
             "Review the project's AI policy first. Confirm permission with --policy-reviewed."
         )
-    if issue.availability in {"closed", "occupied"}:
+    if issue.availability in {"closed", "occupied", "unavailable"}:
         raise DiscoveryError(f"Issue is {issue.availability}.")
     if issue.availability == "check discussion" and not availability_reviewed:
         raise DiscoveryError(

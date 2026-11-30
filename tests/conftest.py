@@ -1,4 +1,5 @@
 import base64
+import hashlib
 from contextlib import contextmanager
 
 import httpx
@@ -6,7 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from oss_contributor import cli
-from oss_contributor.github import GitHub
+from oss_contributor.github import DEFAULT_REQUEST_BUDGET, GitHub
 
 ROOT = "/repos/example/project"
 KEY = "example/project#7"
@@ -30,6 +31,7 @@ class FixtureAPI:
             "visibility": "public",
             "private": False,
             "language": "Python",
+            "default_branch": "main",
             "license": {"spdx_id": "MIT"},
         }
         self.files = {"AGENTS.md": "Run the tests.", ".github/CONTRIBUTING.md": "Welcome."}
@@ -37,29 +39,50 @@ class FixtureAPI:
         self.pulls = {}
         self.requests = []
         self.timeline_error = False
+        self.issue_status = 200
+        self.tree_truncated = False
+        self.extra_routes = {}
 
     def respond(self, request):
         self.requests.append(request)
         assert request.method == "GET"
         assert request.url.host == "api.github.com"
         route = request.url.path.removeprefix(ROOT)
+        blobs = {hashlib.sha256(name.encode()).hexdigest()[:40]: name for name in self.files}
+        if request.url.path in self.extra_routes:
+            return self.extra_routes[request.url.path]
         if route == "":
             data = self.metadata
         elif route == "/issues":
-            data = [{**self.raw, "number": 5, "pull_request": {}}, self.raw]
-        elif route == "/contents":
-            data = [{"type": "dir", "name": name} for name in (".github", "tests")]
-            data += [{"type": "file", "name": k} for k in self.files if "/" not in k]
-        elif route == "/contents/.github":
-            data = [{"type": "file", "name": k.split("/")[1]} for k in self.files if "/" in k]
-        elif route.startswith("/contents/"):
+            assert request.url.params["state"] == "open"
+            data = [{**self.raw, "number": 5, "pull_request": {}}]
+            if self.raw["state"] == "open" and self.issue_status == 200:
+                data.append(self.raw)
+        elif route == "/git/trees/main":
+            assert request.url.params["recursive"] == "1"
+            data = {
+                "truncated": self.tree_truncated,
+                "tree": [{"type": "tree", "path": "tests"}]
+                + [
+                    {
+                        "type": "blob",
+                        "mode": "100644",
+                        "sha": sha,
+                        "path": name,
+                        "size": len(self.files[name].encode()),
+                    }
+                    for sha, name in blobs.items()
+                ],
+            }
+        elif route.startswith("/git/blobs/"):
+            name = blobs[route.rsplit("/", 1)[-1]]
             data = {
                 "encoding": "base64",
-                "content": base64.b64encode(
-                    self.files[route.removeprefix("/contents/")].encode()
-                ).decode(),
+                "content": base64.b64encode(self.files[name].encode()).decode(),
             }
         elif route == "/issues/7":
+            if self.issue_status != 200:
+                return httpx.Response(self.issue_status)
             data = self.raw
         elif route.startswith("/pulls/"):
             data = self.pulls[int(route.rsplit("/", 1)[1])]
@@ -77,11 +100,11 @@ def upstream(monkeypatch):
     server = FixtureAPI()
 
     @contextmanager
-    def connect():
+    def connect(request_budget=DEFAULT_REQUEST_BUDGET):
         with httpx.Client(
             base_url="https://api.github.com", transport=httpx.MockTransport(server.respond)
         ) as client:
-            yield GitHub(client)
+            yield GitHub(client, request_budget=request_budget)
 
     monkeypatch.setattr(cli, "connect", connect)
     return server

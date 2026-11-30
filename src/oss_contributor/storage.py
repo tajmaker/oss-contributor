@@ -1,9 +1,12 @@
 import sqlite3
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .analysis import Issue
 from .github import DiscoveryError
+
+FRESH_FOR = timedelta(days=7)
 
 
 @contextmanager
@@ -44,11 +47,40 @@ def get(conn, repo, number):
     return Issue.model_validate_json(row[0])
 
 
-def ranked(conn):
+def cached_open(conn, repo):
+    rows = conn.execute("SELECT record FROM issues WHERE repo=? ORDER BY checked, number", (repo,))
+    for (record,) in rows:
+        issue = Issue.model_validate_json(record)
+        if issue.state in {"open", "unavailable"}:
+            yield issue
+
+
+def is_stale(issue, now):
+    return now - issue.checked >= FRESH_FOR
+
+
+def ranked(conn, *, include_inactive=False):
+    now = datetime.now(UTC)
     issues = [
         Issue.model_validate_json(row[0]) for row in conn.execute("SELECT record FROM issues")
     ]
-    priority = {"no conflict found": 0, "check discussion": 1, "occupied": 2, "closed": 3}
+    if not include_inactive:
+        issues = [i for i in issues if i.state == "open" and not is_stale(i, now)]
+    priority = {
+        "no conflict found": 0,
+        "check discussion": 1,
+        "occupied": 2,
+        "closed": 3,
+        "unavailable": 4,
+    }
     return sorted(
-        issues, key=lambda i: (priority[i.availability], -i.scores.total, i.repo, i.number)
+        issues,
+        key=lambda i: (
+            i.rules.ai == "prohibited",
+            is_stale(i, now),
+            priority[i.availability],
+            -i.scores.total,
+            i.repo,
+            i.number,
+        ),
     )

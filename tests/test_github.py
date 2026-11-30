@@ -1,12 +1,13 @@
 import httpx
 import pytest
 
-from oss_contributor.github import DiscoveryError, GitHub
+from oss_contributor.github import DiscoveryError, GitHub, ScanLimit
 
 
-def api(handler):
+def api(handler, **settings):
     return GitHub(
-        httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(handler))
+        httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(handler)),
+        **settings,
     )
 
 
@@ -79,3 +80,33 @@ def test_persistent_network_failure_stops_after_three_attempts(monkeypatch):
     with pytest.raises(DiscoveryError, match="Network failure"):
         api(respond).get("/repos/test/project")
     assert len(calls) == 3
+
+
+def test_pagination_stops_at_page_cap():
+    seen = []
+
+    def respond(request):
+        seen.append(request.url.params["page"])
+        return httpx.Response(
+            200, json=[{"id": 1}], headers={"Link": '<https://api.github.com/next>; rel="next"'}
+        )
+
+    with pytest.raises(DiscoveryError, match="pagination limit"):
+        list(api(respond, max_pages=2).pages("/repos/test/project/issues"))
+    assert seen == ["1", "2"]
+
+
+def test_retry_counts_towards_shared_request_budget(monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(503)
+
+    monkeypatch.setattr("oss_contributor.github.time.sleep", lambda _: None)
+    github = api(respond, request_budget=2)
+    with pytest.raises(ScanLimit, match="budget exhausted"):
+        github.get("/repos/test/project/issues")
+    with pytest.raises(ScanLimit):
+        github.get("/repos/example/next/issues")
+    assert len(calls) == 2

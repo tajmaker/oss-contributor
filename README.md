@@ -1,6 +1,6 @@
 # OSS Contributor
 
-Phase 1 is a local CLI for discovering open issues in public GitHub repositories,
+A local CLI for discovering open issues in public GitHub repositories,
 checking contribution rules, and preparing a structured handoff for Codex.
 
 ## Quick start
@@ -25,13 +25,13 @@ read the GitHub CLI credential store.
 
 | Command | Behavior |
 | --- | --- |
-| `scan` | Enumerate recently updated open issues. Repeat `--repo`, `--language` or `--label`. Match any requested primary repository language and require all supplied labels. The default limit is 10 issues per repository. |
-| `list` | Show the cached ranking. |
+| `scan` | Enumerate recently updated open issues. Repeat `--repo`, `--language` or `--label`. Match any requested primary repository language and require all supplied labels. The default limit is 10 new observations and up to 10 rechecks per repository. |
+| `list` | Show fresh open issues. Use `--include-inactive` for closed, unavailable or stale observations. |
 | `inspect OWNER/REPO#NUMBER` | Show a cached issue with evidence, policy paths and score factors. |
 | `analyze OWNER/REPO#NUMBER` | Refresh and show one issue. |
 | `prepare OWNER/REPO#NUMBER` | Refresh the issue and generate a JSON handoff. |
 | `status` | Show the cache size and the most recent observation time. |
-| `export` | Export cached issues in `json` or `markdown` using `--format`. |
+| `export` | Export cached history with freshness and availability indicators in `json` or `markdown`. |
 
 With no repository flags, `scan` uses MapLibre GL JS, MapLibre Native, Ollama,
 llama.cpp, OSRM Backend and Ferrostar. The default database is
@@ -65,30 +65,39 @@ and performs no external writes.
 
 ## Ranking and evidence
 
-Availability comes first. Within each availability group, the score sums
-four factors worth up to 25 points each. Approachability uses difficulty
+Issues with a detected AI prohibition rank below every other issue.
+Freshness and availability determine order within each policy group, followed
+by score. The score sums four factors worth up to 25 points each. Approachability uses difficulty
 labels. Reproducibility uses mentions of reproduction steps and code examples.
 Demand uses reactions, comments and the `help wanted` label. Testability uses
 the repository's test directory and contribution guidance.
 
-Availability uses assignees, observed discussion claims and PR
+Availability uses assignees, progress labels, multilingual claim phrases,
+common claim commands and PR
 cross-references from the GitHub issue timeline. Ambiguous development
 links and cross-repository PR references are flagged for manual review.
-Informal claims and PRs missing from the timeline can be missed. The cache
-preserves previous observations across limited scans. Refresh an issue
-with `analyze` when current status matters.
+Informal claims and PRs missing from the timeline can be missed. Every scan
+rechecks up to `--limit` cached issues outside the current results, oldest
+first. Closed issues and issues the API reports as unavailable stay in the
+history. Observations seven days old or older are stale. Use `analyze` for
+an immediate refresh of an individual issue.
 
-Policy discovery checks common file names in the repository root, `.github`
-and `docs`. It records GitHub's SPDX value and signals about AI, tests, DCO
-sign-off and CLAs. Rules mentioned in other files or elsewhere in the project
-require manual verification. The AI check recognizes a small set of explicit
-phrases. Unknown and ambiguous policies require manual review. A detected
-prohibition blocks handoff. Ranked exports are for human review and may
-contain third-party text.
+Policy discovery checks up to 24 files with common policy names in the
+default branch, including nested directories. It records GitHub's SPDX
+value and signals about AI, tests, DCO sign-off and CLAs. It checks one
+level of up to eight policy links to files in public GitHub repositories
+through the GitHub API. Off-site and unchecked links appear in `inspect`
+and `analyze` for manual review. They are omitted from the Codex context.
+Incomplete coverage and ambiguous or unknown policies require confirmation.
+A detected prohibition blocks handoff. Ranked exports are for human review
+and may contain third-party text.
 
-The client paginates and retries transient failures. For a rate limit with
-a longer wait, it reports when to retry. A failed repository scan preserves
-the previous cache for that repository.
+Pagination is capped at 10 pages per endpoint traversal. Each scan has a
+shared default budget of 200 API attempts, including retries. Change it with
+`--request-budget` within the range 1–1,000. A failed repository scan
+preserves that repository's previous cache, continues to the next repository
+and returns a nonzero exit status. An exhausted budget or an active rate
+limit stops the scan and preserves repositories already committed.
 
 ## Development
 

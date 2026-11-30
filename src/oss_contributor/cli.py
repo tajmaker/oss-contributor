@@ -2,6 +2,7 @@ import json
 import re
 import sqlite3
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Annotated
@@ -13,7 +14,14 @@ from rich.table import Table
 
 from . import storage
 from .discovery import handoff, refresh, scan_repo, split_key
-from .github import DEFAULT_REPOS, DiscoveryError, connect, repository
+from .github import (
+    DEFAULT_REPOS,
+    DEFAULT_REQUEST_BUDGET,
+    DiscoveryError,
+    ScanLimit,
+    connect,
+    repository,
+)
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 Db = Annotated[Path, typer.Option("--db", envvar="OSS_DB", help="Local SQLite database.")]
@@ -48,6 +56,7 @@ def report(issue):
         "key": issue.key,
         "availability": issue.availability,
         "score": issue.scores.total,
+        "stale": storage.is_stale(issue, datetime.now(UTC)),
     }
 
 
@@ -73,25 +82,49 @@ def scan(
     language: Annotated[list[str] | None, typer.Option(help="Any listed primary language.")] = None,
     label: Annotated[list[str] | None, typer.Option(help="Require all listed labels.")] = None,
     limit: Annotated[int, typer.Option(min=1, help="Maximum issues per repository.")] = 10,
+    request_budget: Annotated[
+        int, typer.Option(min=1, max=1000, help="Total GitHub request attempts for this scan.")
+    ] = DEFAULT_REQUEST_BUDGET,
 ):
     """Find open issues, inspect project guidance and save observations."""
-    with session(ctx) as conn, connect() as api:
+    with session(ctx) as conn, connect(request_budget=request_budget) as api:
         repos = dict.fromkeys(repository(r) for r in (repo or DEFAULT_REPOS))
         languages = {lang.casefold() for lang in language or []}
+        failed = False
         for name in repos:
-            count = scan_repo(api, conn, name, languages, label, limit)
-            typer.echo(f"{name}: {count} observed")
+            try:
+                count = scan_repo(api, conn, name, languages, label, limit)
+            except ScanLimit:
+                raise
+            except DiscoveryError as exc:
+                typer.echo(f"{name}: {exc}", err=True)
+                failed = True
+            except (ValueError, KeyError, TypeError):
+                typer.echo(f"{name}: unexpected response or invalid stored data.", err=True)
+                failed = True
+            else:
+                typer.echo(f"{name}: {count} observed")
+        if failed:
+            raise typer.Exit(1)
 
 
 @app.command("list")
-def list_issues(ctx: typer.Context, limit: Annotated[int, typer.Option(min=1)] = 30):
+def list_issues(
+    ctx: typer.Context,
+    limit: Annotated[int, typer.Option(min=1)] = 30,
+    include_inactive: Annotated[
+        bool, typer.Option(help="Include closed, unavailable and stale issues.")
+    ] = False,
+):
     """List cached issues by availability and score."""
     with session(ctx) as conn:
         table = Table("Issue", "Score", "Availability", "AI policy", "Title")
-        for i in storage.ranked(conn)[:limit]:
-            table.add_row(
-                i.key, str(i.scores.total), i.availability, i.rules.ai, safe_text(i.title)
+        now = datetime.now(UTC)
+        for i in storage.ranked(conn, include_inactive=include_inactive)[:limit]:
+            availability = (
+                f"{i.availability} (stale)" if storage.is_stale(i, now) else i.availability
             )
+            table.add_row(i.key, str(i.scores.total), availability, i.rules.ai, safe_text(i.title))
         Console(markup=False, highlight=False).print(table)
 
 
@@ -148,7 +181,7 @@ def export(
 ):
     """Export the cached ranking as JSON or Markdown."""
     with session(ctx) as conn:
-        records = storage.ranked(conn)
+        records = storage.ranked(conn, include_inactive=True)
         if format == Format.json:
             value = json.dumps([report(i) for i in records], indent=2)
         else:
@@ -158,11 +191,15 @@ def export(
                 "| Issue | Title | Score | Availability | AI policy |",
                 "| --- | --- | ---: | --- | --- |",
             ]
+            now = datetime.now(UTC)
             for i in records:
                 title = re.sub(r"([^\w\s])", r"\\\1", safe_text(i.title))
                 url = f"https://github.com/{i.repo}/issues/{i.number}"
+                availability = (
+                    f"{i.availability} (stale)" if storage.is_stale(i, now) else i.availability
+                )
                 lines.append(
-                    f"| [{i.key}]({url}) | {title} | {i.scores.total} | {i.availability} | {i.rules.ai} |"
+                    f"| [{i.key}]({url}) | {title} | {i.scores.total} | {availability} | {i.rules.ai} |"
                 )
             value = "\n".join(lines)
         output(value, out)

@@ -19,10 +19,22 @@ DEFAULT_REPOS = (
     "stadiaMaps/ferrostar",
 )
 REPO = r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.-]{1,100}"
+DEFAULT_REQUEST_BUDGET = 200
+MAX_PAGES = 10
 
 
 class DiscoveryError(Exception):
     """A concise user-facing failure."""
+
+
+class ScanLimit(DiscoveryError):
+    """The shared request budget or GitHub rate limit prevents further requests."""
+
+
+class GitHubStatus(DiscoveryError):
+    def __init__(self, status, path):
+        self.status = status
+        super().__init__(f"GitHub returned HTTP {status} for {path}.")
 
 
 def repository(value: str) -> str:
@@ -32,14 +44,14 @@ def repository(value: str) -> str:
 
 
 @contextmanager
-def connect():
+def connect(request_budget=DEFAULT_REQUEST_BUDGET):
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     if token := os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
     with httpx.Client(
         base_url="https://api.github.com", headers=headers, timeout=20, follow_redirects=False
     ) as client:
-        yield GitHub(client)
+        yield GitHub(client, request_budget=request_budget)
 
 
 def retry_delay(response, attempt):
@@ -62,13 +74,18 @@ def retry_delay(response, attempt):
 
 
 class GitHub:
-    def __init__(self, client):
+    def __init__(self, client, *, request_budget=DEFAULT_REQUEST_BUDGET, max_pages=MAX_PAGES):
         self.client = client
+        self.requests_left = request_budget
+        self.max_pages = max_pages
 
     def get(self, path, *, params=None):
         if not path.startswith("/repos/") or ".." in path.split("/") or "\\" in path:
             raise DiscoveryError("Invalid GitHub API path.")
         for attempt in range(3):
+            if not self.requests_left:
+                raise ScanLimit("GitHub request budget exhausted.")
+            self.requests_left -= 1
             try:
                 response = self.client.get(path, params=params)
             except httpx.TransportError as exc:
@@ -92,14 +109,11 @@ class GitHub:
                     time.sleep(delay)
                     continue
                 if limited:
-                    raise DiscoveryError(
-                        f"GitHub rate limit on {path}. Retry in {delay}s or later."
-                    )
-            raise DiscoveryError(f"GitHub returned HTTP {response.status_code} for {path}.")
+                    raise ScanLimit(f"GitHub rate limit on {path}. Retry in {delay}s or later.")
+            raise GitHubStatus(response.status_code, path)
 
     def pages(self, path, **params) -> Iterator[dict]:
-        page = 1
-        while True:
+        for page in range(1, self.max_pages + 1):
             response = self.get(path, params={**params, "per_page": 100, "page": page})
             items = response.json()
             if not isinstance(items, list):
@@ -110,7 +124,9 @@ class GitHub:
             # GitHub may return links using repository IDs. Rebuild on our trusted endpoint.
             if not items:
                 raise DiscoveryError(f"Empty intermediate page for {path}.")
-            page += 1
+        raise DiscoveryError(
+            f"GitHub pagination limit ({self.max_pages} pages) reached for {path}."
+        )
 
     def public_repo(self, repo):
         data = self.get(f"/repos/{repository(repo)}").json()

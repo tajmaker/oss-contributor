@@ -1,6 +1,8 @@
+import base64
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from conftest import DATE, KEY, ROOT
 
@@ -201,3 +203,148 @@ def test_closed_timeline_pull_without_merge_status_uses_pull_endpoint(upstream, 
     record = json.loads(run("analyze", KEY))
     assert record["linked_pulls"] == [{"number": 12, "state": "merged"}]
     assert record["availability"] == "occupied"
+
+
+def test_scan_continues_after_a_repository_error(upstream, run):
+    upstream.extra_routes["/repos/example/invalid"] = httpx.Response(404)
+    result = run("scan", "--repo", "example/invalid", "--repo", "example/project", ok=False)
+    assert "example/invalid" in result and "404" in result
+    assert "example/project: 1 observed" in result
+    assert "1 issues in 1 repositories" in run("status")
+
+
+def test_scan_budget_stops_before_requesting_next_repository(upstream, run):
+    result = run(
+        "scan",
+        "--repo",
+        "example/project",
+        "--repo",
+        "example/other",
+        "--request-budget",
+        "1",
+        ok=False,
+    )
+    assert "budget exhausted" in result
+    assert len(upstream.requests) == 1
+
+
+@pytest.mark.parametrize("status", [200, 404, 410])
+def test_next_scan_reconciles_issue_missing_from_open_results(upstream, run, status):
+    run("scan", "--repo", "example/project")
+    upstream.issue_status = status
+    upstream.raw["state"] = "closed"
+    assert "0 observed" in run("scan", "--repo", "example/project")
+    assert json.loads(run("inspect", KEY))["state"] == (
+        "closed" if status == 200 else "unavailable"
+    )
+    assert "Example" not in run("list")
+    assert "Example" in run("list", "--include-inactive")
+
+
+def test_active_list_and_history_rank_with_policy_and_freshness(upstream, run, tmp_path):
+    latest = Issue.model_validate_json(run("analyze", KEY))
+    permitted = latest.model_copy(update={"number": 21, "assignees": ["owner"]})
+    denied = latest.model_copy(
+        update={"number": 22, "rules": latest.rules.model_copy(update={"ai": "prohibited"})}
+    )
+    stale = latest.model_copy(
+        update={"number": 23, "checked": datetime.now(UTC) - timedelta(days=8)}
+    )
+    with storage.database(tmp_path / "cache.db") as conn:
+        storage.save(conn, [denied, stale, permitted])
+        assert [i.number for i in storage.ranked(conn)] == [7, 21, 22]
+    history = json.loads(run("export"))
+    assert [record["number"] for record in history] == [7, 21, 23, 22]
+    assert history[2]["stale"]
+
+
+@pytest.mark.parametrize(
+    "policy_url,link",
+    [
+        ("https://github.com/example/policies/blob/main/docs/guide.md", "[AI policy]({url})"),
+        ("https://raw.githubusercontent.com/example/policies/main/docs/ai-policy.md", "{url}"),
+    ],
+)
+def test_nested_policy_and_linked_public_github_policy_are_analyzed(
+    upstream, run, policy_url, link
+):
+    upstream.files["docs/contributing/policies/AI_POLICY.md"] = link.format(url=policy_url)
+    upstream.extra_routes["/repos/example/policies"] = httpx.Response(200, json=upstream.metadata)
+    file_name = policy_url.rsplit("/", 1)[-1]
+    upstream.extra_routes[f"/repos/example/policies/contents/docs/{file_name}"] = httpx.Response(
+        200,
+        json={
+            "encoding": "base64",
+            "content": base64.b64encode(b"AI-generated contributions are prohibited.").decode(),
+        },
+    )
+    record = json.loads(run("analyze", KEY))
+    rules = record["rules"]
+    assert rules["files"] == [
+        ".github/CONTRIBUTING.md",
+        "AGENTS.md",
+        "docs/contributing/policies/AI_POLICY.md",
+    ]
+    assert rules["ai"] == "prohibited"
+    assert rules["policy_links"] == [policy_url]
+    assert not rules["unchecked_links"]
+    assert rules["policy_links"][0] in rules["ai_sources"]
+    assert "prohibited" in run("prepare", KEY, "--policy-reviewed", ok=False)
+
+
+def test_offsite_and_private_policy_links_require_review(upstream, run):
+    upstream.files[".github/CONTRIBUTING.md"] = (
+        "[AI policy](https://policies.example.org/guide?token=hidden)\n"
+        "[Contribution rules](https://github.com/example/private/blob/main/policy.md)"
+    )
+    upstream.extra_routes["/repos/example/private"] = httpx.Response(
+        200, json={"visibility": "private", "private": True}
+    )
+    rules = json.loads(run("analyze", KEY))["rules"]
+    assert rules["ai"] == "review"
+    assert rules["unchecked_links"] == [
+        "https://github.com/example/private/blob/main/policy.md",
+        "https://policies.example.org/guide",
+    ]
+    assert not any("/repos/example/private/contents/" in r.url.path for r in upstream.requests)
+    assert "--policy-reviewed" in run("prepare", KEY, ok=False)
+    assert "policies.example.org" not in run("prepare", KEY, "--policy-reviewed")
+
+
+def test_truncated_tree_cannot_automatically_clear_ai_policy(upstream, run):
+    upstream.files["AI_POLICY.md"] = "AI-assisted contributions are permitted."
+    upstream.tree_truncated = True
+    rules = json.loads(run("analyze", KEY))["rules"]
+    assert rules["coverage_limited"] and rules["ai"] == "review"
+
+
+@pytest.mark.parametrize(
+    "body,claim",
+    [
+        ("Я возьмусь за эту задачу.", True),
+        ("Me encargo de esto.", True),
+        ("我来处理这个问题。", True),
+        ("/claim", True),
+        ("> I will fix this\n`/claim` is the bot command.", False),
+        ("How does this work?", False),
+    ],
+)
+def test_claim_signals_in_comments(upstream, run, body, claim):
+    upstream.events = [{"event": "commented", "body": body, "created_at": DATE}]
+    record = json.loads(run("analyze", KEY))
+    assert record["claim_signal"] is claim
+    assert record["availability"] == ("check discussion" if claim else "no conflict found")
+
+
+def test_in_progress_label_counts_but_bot_message_does_not(upstream, run):
+    upstream.events = [
+        {
+            "event": "commented",
+            "actor": {"login": "tracker[bot]"},
+            "body": "Use /claim or write 'I will fix this'.",
+            "created_at": DATE,
+        }
+    ]
+    assert not json.loads(run("analyze", KEY))["claim_signal"]
+    upstream.raw["labels"].append({"name": "In Progress"})
+    assert json.loads(run("analyze", KEY))["claim_signal"]

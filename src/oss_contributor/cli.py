@@ -1,0 +1,168 @@
+import json
+import re
+import sqlite3
+from contextlib import contextmanager
+from enum import Enum
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from pydantic import ValidationError
+from rich.console import Console
+from rich.table import Table
+
+from . import storage
+from .discovery import handoff, refresh, scan_repo, split_key
+from .github import DEFAULT_REPOS, DiscoveryError, connect, repository
+
+app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
+Db = Annotated[Path, typer.Option("--db", envvar="OSS_DB", help="Local SQLite database.")]
+
+
+@app.callback()
+def main(ctx: typer.Context, db: Db = Path(".oss/discovery.sqlite3")):
+    """Discover public GitHub issues and prepare a local Codex handoff."""
+    ctx.obj = db
+
+
+@contextmanager
+def session(ctx):
+    try:
+        with storage.database(ctx.obj) as conn:
+            yield conn
+    except (DiscoveryError, OSError, sqlite3.Error) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    except (ValidationError, ValueError, KeyError, TypeError) as exc:
+        typer.echo("Error: unexpected response or invalid stored data.", err=True)
+        raise typer.Exit(1) from exc
+
+
+def safe_text(value):
+    return "".join(c if c.isprintable() else " " for c in value)
+
+
+def report(issue):
+    return {
+        **issue.model_dump(mode="json"),
+        "key": issue.key,
+        "availability": issue.availability,
+        "score": issue.scores.total,
+    }
+
+
+def output(value, path):
+    if path is None:
+        typer.echo(value)
+    else:
+        with path.open("x", encoding="utf-8") as file:
+            file.write(value + "\n")
+
+
+class Format(str, Enum):
+    json = "json"
+    markdown = "markdown"
+
+
+@app.command()
+def scan(
+    ctx: typer.Context,
+    repo: Annotated[
+        list[str] | None, typer.Option(help="Repeat for multiple repositories.")
+    ] = None,
+    language: Annotated[list[str] | None, typer.Option(help="Any listed primary language.")] = None,
+    label: Annotated[list[str] | None, typer.Option(help="Require all listed labels.")] = None,
+    limit: Annotated[int, typer.Option(min=1, help="Maximum issues per repository.")] = 10,
+):
+    """Find open issues, inspect project guidance and save observations."""
+    with session(ctx) as conn, connect() as api:
+        repos = dict.fromkeys(repository(r) for r in (repo or DEFAULT_REPOS))
+        languages = {lang.casefold() for lang in language or []}
+        for name in repos:
+            count = scan_repo(api, conn, name, languages, label, limit)
+            typer.echo(f"{name}: {count} observed")
+
+
+@app.command("list")
+def list_issues(ctx: typer.Context, limit: Annotated[int, typer.Option(min=1)] = 30):
+    """List cached issues by availability and score."""
+    with session(ctx) as conn:
+        table = Table("Issue", "Score", "Availability", "AI policy", "Title")
+        for i in storage.ranked(conn)[:limit]:
+            table.add_row(
+                i.key, str(i.scores.total), i.availability, i.rules.ai, safe_text(i.title)
+            )
+        Console(markup=False, highlight=False).print(table)
+
+
+@app.command()
+def inspect(ctx: typer.Context, key: str):
+    """Show the last saved analysis for owner/repo#number."""
+    with session(ctx) as conn:
+        issue = storage.get(conn, *split_key(key))
+        typer.echo(json.dumps(report(issue), indent=2))
+
+
+@app.command()
+def analyze(ctx: typer.Context, key: str):
+    """Refresh one issue and show the evidence behind its ranking."""
+    with session(ctx) as conn, connect() as api:
+        typer.echo(json.dumps(report(refresh(api, conn, key)), indent=2))
+
+
+@app.command()
+def prepare(
+    ctx: typer.Context,
+    key: str,
+    policy_reviewed: Annotated[
+        bool, typer.Option(help="I verified project rules permit this use.")
+    ] = False,
+    availability_reviewed: Annotated[
+        bool, typer.Option(help="I checked ambiguous activity and links.")
+    ] = False,
+    out: Annotated[Path | None, typer.Option(help="Create a new UTF-8 JSON file.")] = None,
+):
+    """Recheck live evidence and generate a structured context for Codex CLI."""
+    with session(ctx) as conn, connect() as api:
+        issue = refresh(api, conn, key)
+        output(json.dumps(handoff(issue, policy_reviewed, availability_reviewed), indent=2), out)
+
+
+@app.command()
+def status(ctx: typer.Context):
+    """Show the cache size and latest successful observation."""
+    with session(ctx) as conn:
+        count, repos, checked = conn.execute(
+            "SELECT count(*), count(distinct repo), max(checked) FROM issues"
+        ).fetchone()
+        typer.echo(
+            f"{count} issues in {repos} repositories. Last observation: {checked or 'none'}."
+        )
+
+
+@app.command()
+def export(
+    ctx: typer.Context,
+    format: Format = Format.json,
+    out: Annotated[Path | None, typer.Option(help="Create a new report file.")] = None,
+):
+    """Export the cached ranking as JSON or Markdown."""
+    with session(ctx) as conn:
+        records = storage.ranked(conn)
+        if format == Format.json:
+            value = json.dumps([report(i) for i in records], indent=2)
+        else:
+            lines = [
+                "# Discovery results",
+                "",
+                "| Issue | Title | Score | Availability | AI policy |",
+                "| --- | --- | ---: | --- | --- |",
+            ]
+            for i in records:
+                title = re.sub(r"([^\w\s])", r"\\\1", safe_text(i.title))
+                url = f"https://github.com/{i.repo}/issues/{i.number}"
+                lines.append(
+                    f"| [{i.key}]({url}) | {title} | {i.scores.total} | {i.availability} | {i.rules.ai} |"
+                )
+            value = "\n".join(lines)
+        output(value, out)

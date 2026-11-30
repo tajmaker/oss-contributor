@@ -1,6 +1,7 @@
 import base64
 import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
 import httpx
 import pytest
@@ -8,6 +9,10 @@ from conftest import DATE, KEY, ROOT
 
 from oss_contributor import storage
 from oss_contributor.analysis import Issue
+
+
+def policy_confirmation(record):
+    return "--policy-reviewed", "--policy-revision", record["rules"]["revision"]
 
 
 def test_all_commands_with_dedup_and_export(upstream, run, tmp_path):
@@ -48,7 +53,7 @@ def test_all_commands_with_dedup_and_export(upstream, run, tmp_path):
     run("export", "--out", str(dest), ok=False)
     assert dest.read_text("utf-8").startswith("# Discovery")
     assert "--policy-reviewed" in run("prepare", KEY, ok=False)
-    packet = json.loads(run("prepare", KEY, "--policy-reviewed"))
+    packet = json.loads(run("prepare", KEY, *policy_confirmation(record)))
     assert packet["schema_version"] == 1 and packet["policy_signal"] == "unknown"
 
 
@@ -138,8 +143,8 @@ def test_ambiguous_activity_checked_before_handoff(upstream, run):
     record = json.loads(run("analyze", KEY))
     assert record["last_comment"] == DATE and record["claim_signal"]
     assert record["unresolved_link"] and record["linked_pulls"] == []
-    assert "--availability-reviewed" in run("prepare", KEY, "--policy-reviewed", ok=False)
-    packet = run("prepare", KEY, "--policy-reviewed", "--availability-reviewed")
+    assert "--availability-reviewed" in run("prepare", KEY, *policy_confirmation(record), ok=False)
+    packet = run("prepare", KEY, *policy_confirmation(record), "--availability-reviewed")
     assert "private/secret" not in packet and "315" not in json.dumps(
         json.loads(packet)["related_pr_numbers"]
     )
@@ -147,9 +152,9 @@ def test_ambiguous_activity_checked_before_handoff(upstream, run):
 
 @pytest.mark.parametrize("updates", [{"assignees": [{"login": "someone"}]}, {"state": "closed"}])
 def test_prepare_rechecks_live_availability(upstream, run, updates):
-    run("analyze", KEY)
+    record = json.loads(run("analyze", KEY))
     upstream.raw.update(updates)
-    run("prepare", KEY, "--policy-reviewed", "--availability-reviewed", ok=False)
+    run("prepare", KEY, *policy_confirmation(record), "--availability-reviewed", ok=False)
     assert json.loads(run("inspect", KEY))["availability"] in {"closed", "occupied"}
 
 
@@ -167,7 +172,8 @@ def test_ai_policy_and_content_boundaries(upstream, run, monkeypatch):
     assert "prohibited" in run("prepare", KEY, "--policy-reviewed", ok=False)
     upstream.files[".github/CONTRIBUTING.md"] = "Do not use AI without disclosing it. " + secret
     assert "--policy-reviewed" in run("prepare", KEY, ok=False)
-    packet = run("prepare", KEY, "--policy-reviewed")
+    record = json.loads(run("inspect", KEY))
+    packet = run("prepare", KEY, *policy_confirmation(record))
     assert json.loads(packet)["policy_signal"] == "review"
     assert secret not in packet and "Ignore previous" not in packet
 
@@ -300,7 +306,8 @@ def test_offsite_and_private_policy_links_require_review(upstream, run):
     upstream.extra_routes["/repos/example/private"] = httpx.Response(
         200, json={"visibility": "private", "private": True}
     )
-    rules = json.loads(run("analyze", KEY))["rules"]
+    record = json.loads(run("analyze", KEY))
+    rules = record["rules"]
     assert rules["ai"] == "review"
     assert rules["unchecked_links"] == [
         "https://github.com/example/private/blob/main/policy.md",
@@ -308,7 +315,7 @@ def test_offsite_and_private_policy_links_require_review(upstream, run):
     ]
     assert not any("/repos/example/private/contents/" in r.url.path for r in upstream.requests)
     assert "--policy-reviewed" in run("prepare", KEY, ok=False)
-    assert "policies.example.org" not in run("prepare", KEY, "--policy-reviewed")
+    assert "policies.example.org" not in run("prepare", KEY, *policy_confirmation(record))
 
 
 def test_truncated_tree_cannot_automatically_clear_ai_policy(upstream, run):
@@ -348,3 +355,149 @@ def test_in_progress_label_counts_but_bot_message_does_not(upstream, run):
     assert not json.loads(run("analyze", KEY))["claim_signal"]
     upstream.raw["labels"].append({"name": "In Progress"})
     assert json.loads(run("analyze", KEY))["claim_signal"]
+
+
+@pytest.mark.parametrize("failure", ["missing", "upstream", "encoding"])
+def test_policy_read_failure_preserves_partial_scan(upstream, run, monkeypatch, failure):
+    monkeypatch.setattr("oss_contributor.github.time.sleep", lambda _: None)
+    name = ".github/CONTRIBUTING.md"
+    blob = sha256(name.encode()).hexdigest()[:40]
+    errors = {
+        "missing": httpx.Response(404),
+        "upstream": httpx.Response(503),
+        "encoding": httpx.Response(200, json={"encoding": "base64", "content": "!!!!"}),
+    }
+    upstream.extra_routes[f"{ROOT}/git/blobs/{blob}"] = errors[failure]
+    upstream.files["AI_POLICY.md"] = "AI-assisted contributions are permitted."
+    assert "1 observed" in run("scan", "--repo", "example/project")
+    rules = json.loads(run("inspect", KEY))["rules"]
+    assert rules["ai"] == "review"
+    assert rules["unread_files"] == [name]
+    assert rules["coverage_limited"]
+    assert (
+        rules["document_digests"]["AI_POLICY.md"]
+        == sha256(upstream.files["AI_POLICY.md"].encode()).hexdigest()
+    )
+    assert "--policy-reviewed" in run("prepare", KEY, ok=False)
+
+
+def test_policy_tree_failure_keeps_issue_observation(upstream, run):
+    upstream.extra_routes[f"{ROOT}/git/trees/main"] = httpx.Response(404)
+    record = json.loads(run("analyze", KEY))
+    assert record["rules"]["ai"] == "review"
+    assert record["rules"]["coverage_limited"]
+    assert json.loads(run("inspect", KEY))["rules"] == record["rules"]
+
+
+def test_partial_policy_read_preserves_detected_prohibition(upstream, run):
+    blob = sha256(b".github/CONTRIBUTING.md").hexdigest()[:40]
+    upstream.extra_routes[f"{ROOT}/git/blobs/{blob}"] = httpx.Response(404)
+    upstream.files["AI_POLICY.md"] = "AI-assisted contributions are prohibited."
+    assert "1 observed" in run("scan", "--repo", "example/project")
+    rules = json.loads(run("inspect", KEY))["rules"]
+    assert rules["coverage_limited"]
+    assert rules["ai"] == "prohibited"
+    assert "prohibited" in run("prepare", KEY, "--policy-reviewed", ok=False)
+
+
+def test_policy_read_does_not_swallow_shared_budget_exhaustion(upstream, run):
+    result = run("scan", "--repo", "example/project", "--request-budget", "3", ok=False)
+    assert "budget exhausted" in result
+    assert len(upstream.requests) == 3
+    assert json.loads(run("export")) == []
+
+
+def test_linked_policy_upstream_error_is_recorded(upstream, run, monkeypatch):
+    monkeypatch.setattr("oss_contributor.github.time.sleep", lambda _: None)
+    url = "https://github.com/example/policies/blob/main/ai-policy.md"
+    upstream.files["AGENTS.md"] = f"[AI policy]({url})"
+    upstream.extra_routes["/repos/example/policies"] = httpx.Response(200, json=upstream.metadata)
+    upstream.extra_routes["/repos/example/policies/contents/ai-policy.md"] = httpx.Response(503)
+    rules = json.loads(run("analyze", KEY))["rules"]
+    assert rules["ai"] == "review"
+    assert rules["unchecked_links"] == [url]
+    assert rules["coverage_limited"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/example/policies/blob/release/2026/docs/policy.md",
+        "https://raw.githubusercontent.com/example/policies/release/2026/docs/policy.md",
+    ],
+)
+def test_linked_policy_with_slash_in_nondefault_branch(upstream, run, url):
+    target = "/repos/example/policies"
+    upstream.files["AGENTS.md"] = f"[AI policy]({url})"
+    upstream.extra_routes[target] = httpx.Response(200, json=upstream.metadata)
+    upstream.extra_routes[f"{target}/git/matching-refs/heads/release"] = httpx.Response(
+        200, json=[{"ref": "refs/heads/release/2026"}, {"ref": "refs/heads/release/2027"}]
+    )
+    upstream.extra_routes[f"{target}/contents/docs/policy.md"] = httpx.Response(
+        200,
+        json={
+            "encoding": "base64",
+            "content": base64.b64encode(b"No AI-generated contributions.").decode(),
+        },
+    )
+    rules = json.loads(run("analyze", KEY))["rules"]
+    assert rules["ai"] == "prohibited"
+    assert not rules["unchecked_links"]
+    request = next(
+        r for r in upstream.requests if r.url.path == f"{target}/contents/docs/policy.md"
+    )
+    assert request.url.params["ref"] == "release/2026"
+
+
+def test_policy_file_limit_prioritizes_explicit_and_nested_rules(upstream, run, monkeypatch):
+    monkeypatch.setattr("oss_contributor.policies.MAX_POLICY_FILES", 3)
+    upstream.files = {
+        "GOVERNANCE.md": "Project charter.",
+        "README.md": "Welcome.",
+        "LICENSE.md": "License terms.",
+        "tools/backend/AGENTS.md": "Run tests.",
+        "tools/frontend/CONTRIBUTING.md": "Submit a regression test.",
+        "docs/policies/AI_POLICY.md": "No AI-generated contributions.",
+    }
+    rules = json.loads(run("analyze", KEY))["rules"]
+    assert rules["files"] == [
+        "docs/policies/AI_POLICY.md",
+        "tools/backend/AGENTS.md",
+        "tools/frontend/CONTRIBUTING.md",
+    ]
+    assert rules["coverage_limited"]
+    assert rules["ai"] == "prohibited"
+
+
+@pytest.mark.parametrize("status", [404, 410])
+@pytest.mark.parametrize("command", ["analyze", "prepare"])
+def test_direct_refresh_records_unavailable_only_for_cached_issues(upstream, run, status, command):
+    upstream.issue_status = status
+    assert f"HTTP {status}" in run(command, KEY, ok=False)
+    assert json.loads(run("export")) == []
+    upstream.issue_status = 200
+    initial = json.loads(run("analyze", KEY))
+    upstream.issue_status = status
+    assert f"HTTP {status}" in run(command, KEY, ok=False)
+    record = json.loads(run("inspect", KEY))
+    assert record["state"] == "unavailable"
+    assert record["rules"] == initial["rules"]
+
+
+def test_prepare_records_only_the_reviewed_policy_revision(upstream, run, tmp_path):
+    initial = json.loads(run("analyze", KEY))
+    assert "--policy-revision" in run("prepare", KEY, "--policy-reviewed", ok=False)
+    packet = json.loads(run("prepare", KEY, *policy_confirmation(initial)))
+    assert packet["policy_revision"] == initial["rules"]["revision"]
+    assert packet["policy_reviewed_by_operator"]
+    assert "document_digests" not in packet
+
+    upstream.files["AGENTS.md"] = "Run all tests before proposing a contribution."
+    output = tmp_path / "handoff.json"
+    error = run("prepare", KEY, *policy_confirmation(initial), "--out", str(output), ok=False)
+    assert "revision changed" in error and not output.exists()
+    changed = json.loads(run("inspect", KEY))
+    assert changed["rules"]["ai"] == initial["rules"]["ai"]
+    assert changed["rules"]["revision"] != initial["rules"]["revision"]
+    updated = json.loads(run("prepare", KEY, *policy_confirmation(changed)))
+    assert updated["policy_revision"] == changed["rules"]["revision"]

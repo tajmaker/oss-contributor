@@ -4,7 +4,7 @@ from itertools import islice
 from .analysis import observe
 from .github import DiscoveryError, GitHubStatus, repository
 from .policies import read_rules
-from .storage import cached_open, save
+from .storage import cached_open, find, save
 
 
 def scan_repo(api, conn, repo, languages, labels, limit):
@@ -51,13 +51,18 @@ def refresh(api, conn, key):
     checked = datetime.now(UTC)
     repo, number = split_key(key)
     metadata = api.public_repo(repo)
-    raw = api.get(f"/repos/{repo}/issues/{number}").json()
+    try:
+        raw = api.get(f"/repos/{repo}/issues/{number}").json()
+    except GitHubStatus as exc:
+        if exc.status in {404, 410} and (previous := find(conn, repo, number)) is not None:
+            save(conn, [previous.model_copy(update={"state": "unavailable", "checked": checked})])
+        raise
     issue = observe(api, repo, raw, read_rules(api, repo, metadata), checked)
     save(conn, [issue])
     return issue
 
 
-def handoff(issue, policy_reviewed, availability_reviewed):
+def handoff(issue, policy_reviewed, availability_reviewed, policy_revision=None):
     if issue.rules.ai == "prohibited":
         raise DiscoveryError(
             "Project policy indicates AI use is prohibited. See inspect for sources."
@@ -66,6 +71,13 @@ def handoff(issue, policy_reviewed, availability_reviewed):
         raise DiscoveryError(
             "Review the project's AI policy first. Confirm permission with --policy-reviewed."
         )
+    if policy_reviewed:
+        if not policy_revision:
+            raise DiscoveryError("Pass the revision from analyze with --policy-revision.")
+        if policy_revision != issue.rules.revision:
+            raise DiscoveryError(
+                "The policy revision changed. Review the current rules with analyze."
+            )
     if issue.availability in {"closed", "occupied", "unavailable"}:
         raise DiscoveryError(f"Issue is {issue.availability}.")
     if issue.availability == "check discussion" and not availability_reviewed:
@@ -80,6 +92,8 @@ def handoff(issue, policy_reviewed, availability_reviewed):
         "availability": issue.availability,
         "policy_signal": issue.rules.ai,
         "policy_reviewed_by_operator": policy_reviewed,
+        "policy_revision": issue.rules.revision,
+        "policy_coverage_limited": issue.rules.coverage_limited,
         "availability_reviewed_by_operator": availability_reviewed,
         "comment_count": issue.comments,
         "related_pr_numbers": [p.number for p in issue.linked_pulls],

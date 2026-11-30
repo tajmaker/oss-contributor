@@ -150,6 +150,9 @@ def prepare(
     policy_reviewed: Annotated[
         bool, typer.Option(help="I verified project rules permit this use.")
     ] = False,
+    policy_revision: Annotated[
+        str | None, typer.Option(help="Policy revision shown by analyze for manual confirmation.")
+    ] = None,
     availability_reviewed: Annotated[
         bool, typer.Option(help="I checked ambiguous activity and links.")
     ] = False,
@@ -158,7 +161,8 @@ def prepare(
     """Recheck live evidence and generate a structured context for Codex CLI."""
     with session(ctx) as conn, connect() as api:
         issue = refresh(api, conn, key)
-        output(json.dumps(handoff(issue, policy_reviewed, availability_reviewed), indent=2), out)
+        packet = handoff(issue, policy_reviewed, availability_reviewed, policy_revision)
+        output(json.dumps(packet, indent=2), out)
 
 
 @app.command()

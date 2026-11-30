@@ -38,13 +38,18 @@ def save(conn, issues):
         )
 
 
-def get(conn, repo, number):
+def find(conn, repo, number):
     row = conn.execute(
         "SELECT record FROM issues WHERE repo=? AND number=?", (repo, number)
     ).fetchone()
-    if row is None:
+    return Issue.model_validate_json(row[0]) if row else None
+
+
+def get(conn, repo, number):
+    issue = find(conn, repo, number)
+    if issue is None:
         raise DiscoveryError("Issue is not cached. Run scan or analyze first.")
-    return Issue.model_validate_json(row[0])
+    return issue
 
 
 def cached_open(conn, repo):

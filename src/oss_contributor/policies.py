@@ -1,17 +1,20 @@
 import base64
+import json
 import re
+from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Literal
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field
 
-from .github import DiscoveryError, GitHubStatus, repository
+from .github import DiscoveryError, ScanLimit, repository
 
 PolicyState = Literal["unknown", "review", "permitted", "prohibited"]
 MAX_POLICY_FILES = 24
 MAX_POLICY_LINKS = 8
 MAX_DOCUMENT_BYTES = 500_000
+DOCUMENT_ERRORS = (DiscoveryError, ValueError, KeyError, TypeError)
 POLICY_FILE = re.compile(
     r"(contributing(?:[-_](?:guidelines|guide|policy))?|agents|readme|governance|"
     r"(?:generative[-_])?ai(?:[-_](?:policy|usage|guidelines|contributions?))?|"
@@ -59,6 +62,8 @@ class Rules(BaseModel):
     policy_links: list[str] = Field(default_factory=list)
     unchecked_links: list[str] = Field(default_factory=list)
     coverage_limited: bool = False
+    document_digests: dict[str, str] = Field(default_factory=dict)
+    revision: str | None = None
 
 
 def policy_links(text, base):
@@ -85,9 +90,39 @@ def policy_links(text, base):
 
 
 def read_document(payload):
-    if payload.get("encoding") != "base64" or payload.get("size", 0) > MAX_DOCUMENT_BYTES:
+    if not isinstance(payload, dict) or payload.get("encoding") != "base64":
         return None
-    return base64.b64decode(payload["content"]).decode("utf-8", errors="replace")
+    if payload.get("size", 0) > MAX_DOCUMENT_BYTES:
+        return None
+    raw = base64.b64decode("".join(payload["content"].split()), validate=True)
+    return raw if len(raw) <= MAX_DOCUMENT_BYTES else None
+
+
+def policy_file_priority(path):
+    name = PurePosixPath(path).name.casefold().split(".")[0]
+    if name.startswith(("ai", "generative-ai", "generative_ai", "llm")):
+        priority = 0
+    elif name.startswith(("agents", "contributing")):
+        priority = 1
+    else:
+        priority = 2
+    return priority, path.count("/"), path.casefold(), path
+
+
+def linked_ref(api, repo, parts, default_branch):
+    path = "/".join(parts)
+    if default_branch and path.startswith(default_branch + "/"):
+        return default_branch, path[len(default_branch) + 1 :]
+    first = parts[0]
+    if len(parts) == 2 or re.fullmatch(r"[0-9a-fA-F]{40}", first):
+        return first, "/".join(parts[1:])
+    refs = api.get(f"/repos/{repo}/git/matching-refs/heads/{quote(first, safe='')}").json()
+    if not isinstance(refs, list):
+        raise DiscoveryError("Unexpected GitHub reference list.")
+    prefix = "refs/heads/"
+    branches = [item["ref"].removeprefix(prefix) for item in refs if item["ref"].startswith(prefix)]
+    ref = max((name for name in branches if path.startswith(name + "/")), key=len, default=first)
+    return ref, path[len(ref) + 1 :]
 
 
 def read_link(api, url, repo, branch, documents):
@@ -101,72 +136,77 @@ def read_link(api, url, repo, branch, documents):
         return None
     if len(parts) < 4 or any(part in {"", ".", ".."} or "\\" in part for part in parts):
         return None
-    try:
-        target = repository("/".join(parts[:2]))
-    except DiscoveryError:
-        return None
-    subpath = "/".join(parts[2:])
-    if target == repo and subpath.startswith(branch + "/"):
-        ref, name = branch, subpath[len(branch) + 1 :]
-        if name in documents:
-            return documents[name]
-    else:
-        ref, name = parts[2], "/".join(parts[3:])
-    try:
-        if target != repo:
-            metadata = api.get(f"/repos/{target}").json()
-            if metadata.get("visibility") != "public" or metadata.get("private") is not False:
-                return None
-            default_branch = metadata.get("default_branch")
-            if default_branch and subpath.startswith(default_branch + "/"):
-                ref, name = default_branch, subpath[len(default_branch) + 1 :]
-        payload = api.get(f"/repos/{target}/contents/{quote(name)}", params={"ref": ref}).json()
-    except GitHubStatus as exc:
-        if exc.status in {403, 404, 410, 422}:
-            return None
-        raise
+    target = repository("/".join(parts[:2]))
+    default_branch = branch if target == repo else api.public_repo(target).get("default_branch")
+    ref, name = linked_ref(api, target, parts[2:], default_branch)
+    if target == repo and ref == branch and name in documents:
+        return documents[name]
+    payload = api.get(f"/repos/{target}/contents/{quote(name)}", params={"ref": ref}).json()
     return read_document(payload)
 
 
 def read_rules(api, repo, metadata):
-    branch = metadata["default_branch"]
-    tree = api.get(
-        f"/repos/{repo}/git/trees/{quote(branch, safe='')}", params={"recursive": 1}
-    ).json()
-    entries = tree["tree"]
+    branch = metadata.get("default_branch") or ""
+    try:
+        tree = api.get(
+            f"/repos/{repo}/git/trees/{quote(branch, safe='')}", params={"recursive": 1}
+        ).json()
+        entries = tree["tree"]
+        limited = tree["truncated"]
+        if not isinstance(entries, list) or not isinstance(limited, bool):
+            raise DiscoveryError("Unexpected GitHub tree.")
+    except ScanLimit:
+        raise
+    except DOCUMENT_ERRORS:
+        entries = []
+        limited = True
     candidates = {}
     for entry in entries:
-        name = PurePosixPath(entry["path"]).name
-        if entry["type"] != "blob" or entry["mode"] not in {"100644", "100755"}:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            limited = True
+            continue
+        path = entry["path"]
+        name = PurePosixPath(path).name
+        if entry.get("type") != "blob" or entry.get("mode") not in {"100644", "100755"}:
             continue
         if not POLICY_FILE.fullmatch(name):
             continue
-        if "/" in entry["path"] and name.casefold().split(".")[0] in {
+        if "/" in path and name.casefold().split(".")[0] in {
             "readme",
             "license",
             "licence",
             "copying",
         }:
             continue
-        candidates[entry["path"]] = entry
+        candidates[path] = entry
 
-    paths = sorted(candidates, key=lambda path: (path.count("/"), path.casefold()))
-    limited = tree["truncated"] or len(paths) > MAX_POLICY_FILES
+    paths = sorted(candidates, key=policy_file_priority)
+    limited |= len(paths) > MAX_POLICY_FILES
     paths = paths[:MAX_POLICY_FILES]
     documents = {}
     unread = []
     for path in paths:
         entry = candidates[path]
-        if entry["size"] <= MAX_DOCUMENT_BYTES and re.fullmatch("[0-9a-f]{40}", entry["sha"]):
-            doc = read_document(api.get(f"/repos/{repo}/git/blobs/{entry['sha']}").json())
-            if doc is not None:
-                documents[path] = doc
-                continue
-        unread.append(path)
+        doc = None
+        try:
+            if entry["size"] <= MAX_DOCUMENT_BYTES and re.fullmatch("[0-9a-f]{40}", entry["sha"]):
+                doc = read_document(api.get(f"/repos/{repo}/git/blobs/{entry['sha']}").json())
+        except ScanLimit:
+            raise
+        except DOCUMENT_ERRORS:
+            pass
+        if doc is None:
+            unread.append(path)
+        else:
+            documents[path] = doc
 
     base = f"https://github.com/{repo}/blob/{quote(branch)}/"
     links = sorted(
-        {url for path, text in documents.items() for url in policy_links(text, base + quote(path))}
+        {
+            url
+            for path, doc in documents.items()
+            for url in policy_links(doc.decode("utf-8", errors="replace"), base + quote(path))
+        }
     )
     limited |= len(links) > MAX_POLICY_LINKS
     links = links[:MAX_POLICY_LINKS]
@@ -174,16 +214,26 @@ def read_rules(api, repo, metadata):
     linked_documents = {}
     remaining_links = set()
     for url in links:
-        text = read_link(api, url, repo, branch, documents)
-        if text is None:
+        try:
+            doc = read_link(api, url, repo, branch, documents)
+        except ScanLimit:
+            raise
+        except DOCUMENT_ERRORS:
+            doc = None
+        if doc is None:
             unchecked.append(url)
         else:
-            linked_documents[url] = text
-            remaining_links.update(policy_links(text, url))
+            linked_documents[url] = doc
+            remaining_links.update(policy_links(doc.decode("utf-8", errors="replace"), url))
     remaining_links.difference_update(links)
-    limited |= bool(remaining_links)
+    unchecked += sorted(remaining_links)[:MAX_POLICY_LINKS]
+    limited |= bool(unread or unchecked)
 
-    all_documents = {**documents, **linked_documents}
+    raw_documents = {**documents, **linked_documents}
+    digests = {path: sha256(doc).hexdigest() for path, doc in sorted(raw_documents.items())}
+    all_documents = {
+        path: doc.decode("utf-8", errors="replace") for path, doc in raw_documents.items()
+    }
     ai_documents = {
         path: text
         for path, text in all_documents.items()
@@ -192,12 +242,12 @@ def read_rules(api, repo, metadata):
     ai: PolicyState = "unknown"
     if any(DENY.search(text) for text in ai_documents.values()):
         ai = "prohibited"
-    elif ai_documents or limited or unread or unchecked:
+    elif ai_documents or limited:
         ai = "review"
         # Auto-clear only a complete, unconditional statement in a local policy file.
         if (
             ai_documents
-            and not (limited or unread or unchecked)
+            and not limited
             and all(
                 path in documents
                 and PurePosixPath(path).name.casefold().startswith(("ai-", "ai_", "generative-ai"))
@@ -210,6 +260,7 @@ def read_rules(api, repo, metadata):
     def mentions(pattern):
         return any(re.search(pattern, text, re.I) for text in all_documents.values())
 
+    manifest = [repo, branch, digests, sorted(paths), sorted(unread), links, unchecked, limited]
     return Rules(
         license=(metadata.get("license") or {}).get("spdx_id") or "unknown",
         files=sorted(paths),
@@ -217,10 +268,14 @@ def read_rules(api, repo, metadata):
         ai_sources=sorted(ai_documents),
         unread_files=sorted(unread),
         policy_links=links,
-        unchecked_links=unchecked + sorted(remaining_links)[:MAX_POLICY_LINKS],
+        unchecked_links=unchecked,
         coverage_limited=limited,
+        document_digests=digests,
+        revision=sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest(),
         test_directory=any(
-            e["type"] == "tree" and e["path"] in {"tests", "test", "__tests__", "testing"}
+            isinstance(e, dict)
+            and e.get("type") == "tree"
+            and e.get("path") in ("tests", "test", "__tests__", "testing")
             for e in entries
         ),
         requires_tests=mentions(r"(?:must|should|required|include|add|write|run).{0,45}\btests?\b"),

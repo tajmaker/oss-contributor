@@ -8,13 +8,20 @@ in SQLite.
 **No GitHub writes, code generation, model calls, or automatic PRs.** A missing
 signal is not permission; check the original sources and decide how to proceed.
 
-**[Technical preview](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-23),
+**[Technical preview](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-24),
 not production-grade policy verification.** The released snapshot has been
 tested on Linux and Windows with Python 3.12 and 3.13.
 The [offline benchmark](docs/benchmark-method.md) documents missed blockers
 and limitations; it is not a real-world accuracy estimate. No independent
 human-user study has been completed. Report ordinary bugs with redacted
 reproduction steps in [GitHub Issues](https://github.com/tajmaker/oss-contributor/issues).
+
+**Update required for the [original preview](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-23).**
+It could accept a stale review after a selected Git-symlinked contribution guide
+was retargeted or its target content changed. Use the corrected preview below.
+Policy evaluator v4 invalidates previous review files: generate a fresh
+`review-template` and review the original sources again before `prepare`.
+Do not reuse old templates or handoff packets as evidence of current policy.
 
 ## See what it does
 
@@ -39,14 +46,15 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
 Python 3.12 or 3.13. Check out the published technical preview:
 
 ```sh
-git clone --branch preview-2026-12-23 --single-branch https://github.com/tajmaker/oss-contributor.git
+git clone --branch preview-2026-12-24 --single-branch https://github.com/tajmaker/oss-contributor.git
 cd oss-contributor
 git rev-parse HEAD
 ```
 
-The expected SHA is `97445adc9f27edaa711de7ad11e1b0b999624f11`. A detached
-HEAD is expected when checking out a tag. If the SHA differs, stop before
-installing. This is a source checkout, not a PyPI release.
+Compare the printed SHA with the full, exact commit SHA in the
+[corrected preview release notes](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-24).
+A detached HEAD is expected when checking out a tag. If the SHA differs, stop
+before installing. This is a source checkout, not a PyPI release.
 
 ```sh
 uv sync --locked --python 3.12

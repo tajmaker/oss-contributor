@@ -30,6 +30,18 @@
   effective contribution guide block local handoffs; conditional, quoted,
   illustrative and unscoped text remains evidence for review. Policy evaluator
   changes invalidate review files even when source documents are unchanged.
+- Recognize populated `To Reproduce` issue sections as a reproduction-ranking
+  hint, not a verified reproduction. Ignore common placeholder-only, quoted
+  and example-template sections. No change to availability, policy or handoff
+  requirements; this is not a general Markdown parser.
+- Policy evaluator v4 binds the selected canonical Git-symlinked contribution
+  guide's alias and target identities and resolution outcome to the policy
+  revision. Resolve only one verified, same-repository, same-tree hop; unresolved
+  guide evidence is a coverage gap, and no review can be created when that
+  evidence lacks a trustworthy revision. Bind observed incomplete inherited
+  owner trees to their revision, without inferring absence from a missing owner
+  repository. Other unread or unobserved policy sources remain limitations.
+  Generate new review templates; prior ones are invalid.
 
 - Local file output no longer exposes a partial destination on write failure.
   Publication uses an atomic no-replace hard link on supported filesystems;

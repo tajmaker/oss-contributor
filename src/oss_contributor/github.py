@@ -168,10 +168,27 @@ class GitHub:
         )
 
     def public_repo(self, repo):
-        path = f"/repos/{repository(repo)}"
+        repo = repository(repo)
+        path = f"/repos/{repo}"
         data = self.get(path).json()
         if not isinstance(data, dict):
             raise DiscoveryError(f"Unexpected response for {path}.")
         if data.get("visibility") != "public" or data.get("private") is not False:
             raise DiscoveryError(f"Only public repositories are supported: {repo}.")
+        full_name = data.get("full_name", repo)
+        branch = data.get("default_branch")
+        language = data.get("language")
+        license_data = data.get("license")
+        if (
+            not isinstance(full_name, str)
+            or full_name.lower() != repo
+            or not isinstance(branch, str)
+            or not branch.strip()
+            or (language is not None and not isinstance(language, str))
+            or (license_data is not None and not isinstance(license_data, dict))
+        ):
+            raise DiscoveryError(f"Invalid GitHub repository metadata for {repo}.")
+        spdx = (license_data or {}).get("spdx_id")
+        if spdx is not None and not isinstance(spdx, str):
+            raise DiscoveryError(f"Invalid GitHub repository metadata for {repo}.")
         return data

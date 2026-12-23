@@ -58,7 +58,12 @@ honors the configured proxy and does not silently bypass it.
 The database defaults to `.oss/discovery.sqlite3`. Set `OSS_DB` or pass
 `--db PATH` before a subcommand to use a different file.
 `prepare` and `export` write to standard output by default; `--out` creates
-a new UTF-8 file instead of overwriting an existing file.
+a new UTF-8 file instead of overwriting an existing file. File output is
+written and flushed in the destination directory before publishing it with a
+no-replace hard link; supported local filesystems keep the final name complete
+or absent. If hard links are unavailable, use standard output. A forcibly
+terminated process can leave a temporary staging file; filesystem crash
+durability is not guaranteed.
 
 ## How to read the evidence
 
@@ -115,7 +120,8 @@ uv run --locked ruff format --check .
 uv run --locked pytest
 ```
 
-See the [design](docs/design.md), [release roadmap](docs/roadmap.md),
+See the [design](docs/design.md), [offline benchmark](docs/benchmark-method.md),
+[release roadmap](docs/roadmap.md),
 [changelog](CHANGELOG.md), [contribution guide](CONTRIBUTING.md) and
 [security policy](SECURITY.md).
 Licensed under [MIT](LICENSE).

@@ -23,14 +23,13 @@ CLAIM = re.compile(
 )
 
 
-def claims_issue(event):
-    actor = event.get("actor") or event.get("user") or {}
+def claims_issue(body, actor):
     if actor.get("type") == "Bot" or actor.get("login", "").casefold().endswith("[bot]"):
         return False
     content = re.sub(
         r"(?ms)^[ \t]*(?:\x60{3,}|~{3,}).*?^[ \t]*(?:\x60{3,}|~{3,})[^\n]*",
         "",
-        event.get("body") or "",
+        body,
     )
     content = re.sub(r"(?m)^[ \t]*>[^\n]*|\x60[^\x60\n]*\x60", "", content)
     return bool(CLAIM.search(content))
@@ -93,6 +92,7 @@ class Issue(BaseModel):
     claim_signal: bool
     linked_pulls: list[Pull]
     unresolved_link: bool
+    timeline_incomplete: bool = False
     availability_revision: str | None = None  # Older caches remain readable.
     updated: datetime
     checked: datetime
@@ -113,6 +113,7 @@ class Issue(BaseModel):
         if (
             self.claim_signal
             or self.unresolved_link
+            or self.timeline_incomplete
             or any(p.state == "unknown" for p in self.linked_pulls)
         ):
             return "check discussion"
@@ -131,15 +132,82 @@ def score(raw, labels, rules, problem):
     )
 
 
-def observe(api, repo, raw, rules, checked):
+def is_count(value, minimum=0):
+    return type(value) is int and minimum <= value < 2**63
+
+
+def matching_identity(record, key, expected):
+    value = record.get(key, expected)
+    return isinstance(value, str) and value.lower() == expected.lower()
+
+
+def evidence_time(value, message):
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            if stamp.tzinfo is not None:
+                return stamp
+    raise DiscoveryError(message)
+
+
+def named_records(value, key):
+    return isinstance(value, list) and all(
+        isinstance(item, dict) and isinstance(item.get(key), str) and bool(item[key].strip())
+        for item in value
+    )
+
+
+def validate_issue(raw, repo, *, number=None, open_only=False):
+    message = f"Invalid GitHub issue evidence for {repo}."
+    if not isinstance(raw, dict):
+        raise DiscoveryError(message)
     if "pull_request" in raw:
         raise DiscoveryError("Select an issue rather than a pull request.")
+    issue_number = raw.get("number")
+    state = raw.get("state")
+    body = raw.get("body")
+    repo_url = f"https://api.github.com/repos/{repo}"
+    if (
+        not is_count(issue_number, 1)
+        or (number is not None and issue_number != number)
+        or not matching_identity(raw, "repository_url", repo_url)
+        or not matching_identity(raw, "url", f"{repo_url}/issues/{issue_number}")
+        or state not in ("open", "closed")
+        or (open_only and state != "open")
+        or not isinstance(raw.get("title"), str)
+        or (body is not None and not isinstance(body, str))
+        or not named_records(raw.get("labels"), "name")
+        or not named_records(raw.get("assignees"), "login")
+        or not is_count(raw.get("comments"))
+    ):
+        raise DiscoveryError(message)
+    reactions = raw.get("reactions")
+    if reactions is not None and (
+        not isinstance(reactions, dict) or not is_count(reactions.get("+1", 0))
+    ):
+        raise DiscoveryError(message)
+    evidence_time(raw.get("updated_at"), message)
+    return raw
+
+
+def optional_object(record, key, message):
+    value = record.get(key)
+    if value is not None and not isinstance(value, dict):
+        raise DiscoveryError(message)
+    return value or {}
+
+
+def observe(api, repo, raw, rules, checked):
     labels = [item["name"] for item in raw["labels"]]
     normalized = {label.casefold() for label in labels}
     pulls = {}
     claim = bool(normalized & CLAIM_LABELS)
     unresolved = False
     last_comment = None
+    observed_comments = 0
     revision = sha256()
 
     def note(*values):
@@ -157,11 +225,25 @@ def observe(api, repo, raw, rules, checked):
         sorted(a["login"] for a in raw["assignees"]),
         raw["comments"],
     )
+    message = f"Invalid GitHub timeline evidence for {repo}#{raw['number']}."
     for event in api.pages(f"/repos/{repo}/issues/{raw['number']}/timeline"):
-        if event["event"] == "commented":
-            timestamp = datetime.fromisoformat(event["created_at"])
+        kind = event.get("event")
+        if not isinstance(kind, str) or not kind:
+            raise DiscoveryError(message)
+        if kind == "commented":
+            observed_comments += 1
+            timestamp = evidence_time(event.get("created_at"), message)
+            if event.get("updated_at") is not None:
+                evidence_time(event["updated_at"], message)
             last_comment = max(last_comment or timestamp, timestamp)
-            actor = event.get("actor") or event.get("user") or {}
+            actors = [optional_object(event, name, message) for name in ("actor", "user")]
+            if any(
+                field in actor and not isinstance(actor[field], str)
+                for actor in actors
+                for field in ("login", "type")
+            ) or not isinstance(event.get("body"), str):
+                raise DiscoveryError(message)
+            actor = actors[0] or actors[1]
             note(
                 "comment",
                 event.get("id"),
@@ -171,28 +253,59 @@ def observe(api, repo, raw, rules, checked):
                 actor.get("type"),
                 event.get("body"),
             )
-            claim |= claims_issue(event)
-        if event["event"] == "connected":
+            claim |= claims_issue(event["body"], actor)
+        if kind == "connected":
             note("connected", event.get("id"), event.get("created_at"))
             unresolved = True
-        if event["event"] != "cross-referenced":
+        if kind != "cross-referenced":
             continue
-        source = (event.get("source") or {}).get("issue") or {}
+        source = optional_object(optional_object(event, "source", message), "issue", message)
+        if not source:
+            note("unresolved-reference", event.get("id"), event.get("created_at"))
+            unresolved = True
         if "pull_request" not in source:
             continue
         # Never import identifiers, titles or bodies from another (possibly private) repository.
-        if (source.get("repository_url") or "").lower() != f"https://api.github.com/repos/{repo}":
+        reference_repo = source.get("repository_url")
+        if reference_repo is not None and not isinstance(reference_repo, str):
+            raise DiscoveryError(message)
+        repo_url = f"https://api.github.com/repos/{repo}"
+        if (reference_repo or "").lower() != repo_url:
             note("external-reference", event.get("id"), event.get("created_at"))
             unresolved = True
             continue
-        number = int(source["number"])
-        details = source["pull_request"] or {}
-        if source.get("state") == "closed" and "merged_at" not in details:
+        number = source.get("number")
+        state = source.get("state")
+        details = source["pull_request"]
+        if (
+            not is_count(number, 1)
+            or state not in ("open", "closed")
+            or not isinstance(details, dict)
+        ):
+            raise DiscoveryError(message)
+        if state == "closed" and "merged_at" not in details:
             details = api.get(f"/repos/{repo}/pulls/{number}").json()
-        state = "merged" if details.get("merged_at") else source.get("state")
-        pull = Pull(number=number, state=state or "unknown")
+            if (
+                not isinstance(details, dict)
+                or not is_count(details.get("number", number), 1)
+                or details.get("number", number) != number
+                or details.get("state", state) != state
+                or not matching_identity(details, "url", f"{repo_url}/pulls/{number}")
+                or "merged_at" not in details
+            ):
+                raise DiscoveryError(message)
+        merged_at = details.get("merged_at")
+        if merged_at is not None:
+            evidence_time(merged_at, message)
+            if state != "closed":
+                raise DiscoveryError(message)
+            state = "merged"
+        pull = Pull(number=number, state=state)
         note("pull", number, pull.state)
         pulls[pull.number] = pull
+    timeline_incomplete = observed_comments < raw["comments"]
+    if timeline_incomplete:
+        note("missing-comments", observed_comments)
     problem = problem_signals(raw.get("body") or "", normalized)
     return Issue(
         repo=repo,
@@ -206,6 +319,7 @@ def observe(api, repo, raw, rules, checked):
         claim_signal=claim,
         linked_pulls=sorted(pulls.values(), key=lambda p: p.number),
         unresolved_link=unresolved,
+        timeline_incomplete=timeline_incomplete,
         availability_revision=revision.hexdigest(),
         updated=raw["updated_at"],
         checked=checked,

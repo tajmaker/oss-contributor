@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from itertools import islice
 
-from .analysis import observe
+from .analysis import observe, validate_issue
 from .github import DiscoveryError, GitHubStatus, repository
 from .policies import read_rules
 from .storage import cached_open, find, save
@@ -15,10 +15,16 @@ def scan_repo(api, conn, repo, languages, labels, limit):
     params = {"state": "open", "sort": "updated", "direction": "desc"}
     if labels:
         params["labels"] = ",".join(labels)
-    stream = api.pages(f"/repos/{repo}/issues", **params)
-    issues = list(
-        islice((i for i in stream if "pull_request" not in i and i["state"] == "open"), limit)
-    )
+
+    def open_issues():
+        for raw in api.pages(f"/repos/{repo}/issues", **params):
+            if "pull_request" in raw:
+                if not isinstance(raw["pull_request"], dict):
+                    raise DiscoveryError(f"Invalid GitHub issue evidence for {repo}.")
+                continue
+            yield validate_issue(raw, repo, open_only=True)
+
+    issues = list(islice(open_issues(), limit))
     seen = {issue["number"] for issue in issues}
     cached = list(islice((i for i in cached_open(conn, repo) if i.number not in seen), limit))
     if issues or cached:
@@ -34,7 +40,9 @@ def scan_repo(api, conn, repo, languages, labels, limit):
                     update={"state": "unavailable", "checked": checked, "rules": rules}
                 )
             else:
-                record = observe(api, repo, raw, rules, checked)
+                record = observe(
+                    api, repo, validate_issue(raw, repo, number=previous.number), rules, checked
+                )
             records.append(record)
         save(conn, records)
     return len(issues)
@@ -57,6 +65,7 @@ def refresh(api, conn, key):
         if exc.status in {404, 410} and (previous := find(conn, repo, number)) is not None:
             save(conn, [previous.model_copy(update={"state": "unavailable", "checked": checked})])
         raise
+    raw = validate_issue(raw, repo, number=number)
     issue = observe(api, repo, raw, read_rules(api, repo, metadata), checked)
     if save(conn, [issue]) != 1:
         raise DiscoveryError(

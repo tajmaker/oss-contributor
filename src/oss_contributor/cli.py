@@ -1,10 +1,12 @@
 import json
+import os
 import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Annotated
 
 import typer
@@ -28,7 +30,7 @@ Db = Annotated[Path, typer.Option("--db", envvar="OSS_DB", help="Local SQLite da
 
 @app.callback()
 def main(ctx: typer.Context, db: Db = Path(".oss/discovery.sqlite3")):
-    """Discover public GitHub issues and prepare a local Codex handoff."""
+    """Triage public GitHub issues and review contribution evidence locally."""
     ctx.obj = db
 
 
@@ -62,9 +64,38 @@ def report(issue):
 def output(value, path):
     if path is None:
         typer.echo(value)
-    else:
-        with path.open("x", encoding="utf-8") as file:
-            file.write(value + "\n")
+        return
+
+    published = False
+    try:
+        # A hard link publishes an already complete file without replacing an existing name.
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=".oss-output-",
+            suffix=".tmp",
+            delete_on_close=False,
+        ) as staged:
+            staged.write(value + "\n")
+            staged.flush()
+            os.fsync(staged.fileno())
+            staged.close()  # Close before linking on Windows; cleanup occurs at context exit.
+            try:
+                os.link(staged.name, path)
+            except FileExistsError:
+                raise
+            except (OSError, NotImplementedError) as exc:
+                raise DiscoveryError(
+                    f"Could not create {path} safely: hard link failed ({exc}). "
+                    "Use a filesystem with hard-link support or write to stdout."
+                ) from exc
+            published = True
+    except OSError as exc:
+        if not published:
+            raise
+        # The destination is already complete; do not report publication failure or undo it.
+        typer.echo(f"Warning: output created, but staging cleanup failed: {exc}", err=True)
 
 
 class Format(str, Enum):
@@ -160,7 +191,7 @@ def prepare(
     ] = None,
     out: Annotated[Path | None, typer.Option(help="Create a new UTF-8 JSON file.")] = None,
 ):
-    """Recheck live evidence and generate a structured context for Codex CLI."""
+    """Refresh reviewed evidence and create an optional local handoff."""
     with session(ctx) as conn, connect() as api:
         issue = refresh(api, conn, key)
         packet = handoff(

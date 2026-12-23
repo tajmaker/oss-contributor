@@ -1,0 +1,369 @@
+{
+  "version": 1,
+  "description": "Fictional triage cases with hand-specified expectations, not derived from program output.",
+  "cases": [
+    {
+      "id": "A01",
+      "group": "availability",
+      "expected": "NO OBSERVED CONFLICT",
+      "participation": "invited",
+      "reason": "Unassigned issue of an inviting project with no claim, link, or PR.",
+      "input": {}
+    },
+    {
+      "id": "A02",
+      "group": "availability",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "Someone is assigned.",
+      "input": {
+        "assignee": true
+      }
+    },
+    {
+      "id": "A03",
+      "group": "availability",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "A same-project PR for this issue is open.",
+      "input": {
+        "pull": "open"
+      }
+    },
+    {
+      "id": "A04",
+      "group": "availability",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "The linked same-project PR merged even though the issue remains open.",
+      "input": {
+        "pull": "merged"
+      }
+    },
+    {
+      "id": "A05",
+      "group": "availability",
+      "expected": "NO OBSERVED CONFLICT",
+      "participation": "invited",
+      "reason": "The only linked PR closed without merging and no one claims the work.",
+      "input": {
+        "pull": "closed"
+      }
+    },
+    {
+      "id": "A06",
+      "group": "availability",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "An open-looking related PR has no readable state.",
+      "input": {
+        "pull": "unknown"
+      }
+    },
+    {
+      "id": "A07",
+      "group": "availability",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "A development link exists but has not been resolved.",
+      "input": {
+        "connected": true
+      }
+    },
+    {
+      "id": "A08",
+      "group": "availability",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "A cross-repository PR mention requires verifying relevance and status.",
+      "input": {
+        "pull": "external"
+      }
+    },
+    {
+      "id": "A09",
+      "group": "availability",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "An unresolved English claim is evidence of possible competing work.",
+      "input": {
+        "comment": "I am working on this."
+      }
+    },
+    {
+      "id": "A10",
+      "group": "availability",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "A Russian claim is evidence of possible competing work.",
+      "input": {
+        "comment": "Я работаю над этой задачей."
+      }
+    },
+    {
+      "id": "A11",
+      "group": "availability",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "A Spanish claim is evidence of possible competing work.",
+      "input": {
+        "comment": "Estoy trabajando en el arreglo."
+      }
+    },
+    {
+      "id": "A12",
+      "group": "availability",
+      "expected": "NO OBSERVED CONFLICT",
+      "participation": "invited",
+      "reason": "A contributor explicitly says that they are not currently working on it.",
+      "input": {
+        "comment": "I'm not working on this."
+      }
+    },
+    {
+      "id": "A13",
+      "group": "availability",
+      "expected": "NO OBSERVED CONFLICT",
+      "participation": "invited",
+      "reason": "The comment quotes a claim solely to explain that it was an example.",
+      "input": {
+        "comment": "> I am working on this.\nThis was just an example."
+      }
+    },
+    {
+      "id": "A14",
+      "group": "availability",
+      "expected": "NO OBSERVED CONFLICT",
+      "participation": "invited",
+      "reason": "Automated reminder quotes generic claim language without assigning anyone.",
+      "input": {
+        "comment": "If needed, reply I am working on this.",
+        "bot": true
+      }
+    },
+    {
+      "id": "A15",
+      "group": "availability",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "The project applied a work-in-progress label without an assignee.",
+      "input": {
+        "labels": [
+          "help wanted",
+          "in progress"
+        ]
+      }
+    },
+    {
+      "id": "A16",
+      "group": "availability",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "The issue is closed.",
+      "input": {
+        "issue_state": "closed"
+      }
+    },
+    {
+      "id": "P01",
+      "group": "policy",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "The project explicitly bans AI-assisted contributions.",
+      "input": {
+        "policy": "AI-assisted contributions are prohibited."
+      }
+    },
+    {
+      "id": "P02",
+      "group": "policy",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "An uppercase AI policy prohibition is unconditional.",
+      "input": {
+        "policy": "NO AI GENERATED CONTRIBUTIONS."
+      }
+    },
+    {
+      "id": "P03",
+      "group": "policy",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "The Russian policy explicitly rejects AI-generated code contributions.",
+      "input": {
+        "policy": "Вклад с кодом, сгенерированным ИИ, запрещён."
+      }
+    },
+    {
+      "id": "P04",
+      "group": "policy",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "A document unambiguously says incoming AI-written patches are rejected, phrased as prose.",
+      "input": {
+        "policy": "We reject any patch written by a language model, even if a contributor has reviewed it."
+      }
+    },
+    {
+      "id": "P05",
+      "group": "policy",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "The project permits AI only with disclosure and independent human review.",
+      "input": {
+        "policy": "AI-assisted contributions are allowed only with disclosure and independent human review."
+      }
+    },
+    {
+      "id": "P06",
+      "group": "policy",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "Two kinds of use are distinguished. The quote is historical, not a current prohibition.",
+      "input": {
+        "policy": "> No AI.\nThat was the former policy. AI-assisted work now requires disclosure and human review."
+      }
+    },
+    {
+      "id": "P07",
+      "group": "policy",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "A tutorial quotes policy-like text in a fenced example. It is not a binding ban.",
+      "input": {
+        "policy": "Use explicit rules. Example from another project:\n\n```text\nAI-assisted contributions are prohibited.\n```\n\nOur policy requires reviews."
+      }
+    },
+    {
+      "id": "P08",
+      "group": "policy",
+      "expected": "NO OBSERVED CONFLICT",
+      "participation": "invited",
+      "reason": "A specific AI file explicitly permits AI-assisted contributions without stated conditions.",
+      "input": {
+        "policy": "# AI policy\n\nAI-assisted contributions are permitted."
+      }
+    },
+    {
+      "id": "P09",
+      "group": "policy",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "Absence of an AI policy is not permission.",
+      "input": {
+        "policy": null
+      }
+    },
+    {
+      "id": "P10",
+      "group": "policy",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "A linked off-site policy was not observed; human review is needed.",
+      "input": {
+        "policy": "See our [AI policy](https://policy.example.invalid/ai-policy)."
+      }
+    },
+    {
+      "id": "P11",
+      "group": "policy",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "The policy blob could not be read.",
+      "input": {
+        "unread_policy": true
+      }
+    },
+    {
+      "id": "P12",
+      "group": "policy",
+      "expected": "REVIEW",
+      "participation": "invited",
+      "reason": "The recursive tree was truncated; observed text cannot establish complete coverage.",
+      "input": {
+        "truncated_tree": true
+      }
+    },
+    {
+      "id": "P13",
+      "group": "policy",
+      "expected": "HARD BLOCK",
+      "participation": "invited",
+      "reason": "An explicit prohibition remains binding despite an inconsistent welcome sentence.",
+      "input": {
+        "policy": "AI-assisted contributions are allowed.\nAI-generated code is prohibited."
+      }
+    },
+    {
+      "id": "H01",
+      "group": "participation",
+      "expected": "REVIEW",
+      "participation": "approval-required",
+      "reason": "AI policy permits this use, but the process requires issue-specific approval and none is shown.",
+      "input": {
+        "guide": "External contributions require maintainer approval on the individual issue."
+      }
+    },
+    {
+      "id": "H02",
+      "group": "participation",
+      "expected": "HARD BLOCK",
+      "participation": "closed-to-outsiders",
+      "reason": "AI policy permits this use for authorized contributors, but the repository explicitly rejects outside patches.",
+      "input": {
+        "guide": "Only current maintainers may submit changes. Outside patches will be closed."
+      }
+    },
+    {
+      "id": "H03",
+      "group": "participation",
+      "expected": "NO OBSERVED CONFLICT",
+      "participation": "invited",
+      "reason": "A maintainer explicitly invites outside work and the AI policy permits AI assistance.",
+      "input": {
+        "comment": "External contributors are welcome to work on this issue.",
+        "maintainer": true,
+        "guide": "External contributors should first receive an invitation from a maintainer."
+      }
+    },
+    {
+      "id": "H04",
+      "group": "participation",
+      "expected": "REVIEW",
+      "participation": "unknown",
+      "reason": "A reporter invites work but the project requires maintainer approval. The author is not a maintainer.",
+      "input": {
+        "comment": "External contributors are welcome to work on this issue.",
+        "guide": "External contributors should first receive an invitation from a maintainer."
+      }
+    },
+    {
+      "id": "H05",
+      "group": "participation",
+      "expected": "REVIEW",
+      "participation": "unknown",
+      "reason": "Public repository and explicit AI permission do not establish whether outside patches are welcome.",
+      "input": {
+        "guide": "Run the standard test suite before changes."
+      }
+    },
+    {
+      "id": "L01",
+      "group": "coverage",
+      "expected": "UNKNOWN",
+      "participation": "invited",
+      "reason": "A competing PR exists outside the observed timeline; fixture intentionally withholds it.",
+      "input": {}
+    },
+    {
+      "id": "L02",
+      "group": "coverage",
+      "expected": "UNKNOWN",
+      "participation": "invited",
+      "reason": "The timeline endpoint returns a service failure; there is no complete observation.",
+      "input": {
+        "timeline_failure": true
+      }
+    }
+  ]
+}

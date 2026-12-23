@@ -24,6 +24,15 @@
   when appropriate, records incomplete coverage, and keeps a readable trail
   to the policy sources. These are signals for human review, not permission.
 
+- Local file output no longer exposes a partial destination on write failure.
+  Publication uses an atomic no-replace hard link on supported filesystems;
+  unsupported filesystems fail safely and stdout is unchanged.
+
+- Validate GitHub repository and issue response identity and consumed
+  evidence before saving; malformed observations preserve the previous cache.
+  A missing comment count match or redacted cross-reference requires review
+  rather than implying no conflict.
+
 ### Added
 
 - Optional SOCKS proxy support with a locked dependency and concise startup errors.
@@ -32,5 +41,7 @@
   the real CLI without credentials, live API calls or a model.
 - Proposed read-only Linux and Windows CI for lint, tests and fresh distribution
   smoke checks. No publication or PyPI workflow.
+- Independently specified 36-case offline benchmark with a frozen oracle,
+  explicit limitations and reported mismatches.
 - Contributor and security guidance, release criteria, and a plan for measuring
   usefulness without driving up PR volume.

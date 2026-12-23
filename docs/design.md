@@ -36,14 +36,16 @@ bounded GitHub GETs     deterministic analysis
 - `github.py`: fixed GitHub REST host, public repository metadata check,
   request and pagination budgets, timeouts, a per-response body cap, explicit
   redirect refusal and ordinary retry/rate limit handling. An HTTP error or
-  incomplete traversal is not interpreted as "no conflict".
+  incomplete traversal or malformed metadata is not interpreted as "no conflict".
 - `policies.py`: bounded discovery of candidate project policy documents and
   one level of links, with file digests and visible coverage gaps. Check a
   public owner-level contribution guide when no equivalent local guide is
   found. Pattern matches are signals, not legal interpretations or consent.
 - `analysis.py`: deterministic feature extraction, availability and ranking;
   activity revision binds the observed issue and relevant discussion evidence.
-  Only the latest snapshot is stored, not a raw transcript or complete history.
+  Missing timeline comments or a redacted cross-reference require discussion
+  review. Only the latest snapshot is stored, not a raw transcript or
+  complete history.
 - `storage.py`: transactional repository batches in SQLite. Earlier-started
   observations cannot replace a later saved observation. A rejected refresh
   cannot emit a handoff; top-K shortlist retains at most K ranked records

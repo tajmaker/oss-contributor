@@ -1,11 +1,16 @@
 [project]
 name = "oss-contributor"
 version = "0.1.0"
-description = "Read-only GitHub issue discovery and local Codex handoff"
+description = "Local, read-only GitHub issue triage and contribution evidence"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+keywords = ["github", "open-source", "issue-triage", "contributions", "developer-tools"]
 dependencies = ["httpx>=0.27,<1", "pydantic>=2.8,<3", "rich>=13,<16", "typer>=0.16,<1"]
+
+[project.urls]
+Repository = "https://github.com/tajmaker/oss-contributor"
+Issues = "https://github.com/tajmaker/oss-contributor/issues"
 
 [project.optional-dependencies]
 socks = ["httpx[socks]>=0.27,<1"]

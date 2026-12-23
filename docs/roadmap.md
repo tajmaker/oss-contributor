@@ -36,7 +36,9 @@ write permission, or volume target.
   limitations and reproducible checks. Promote the intended stable branch only
   after verifying its content. PyPI is a later decision; verify package-name
   availability and use reviewed [Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
-  if accepted. Source installation remains an option.
+  if accepted. Source installation remains an option. The public PyPI JSON
+  endpoint for this exact name returned HTTP 404 on 2026-12-23; this is not
+  a reservation or confirmation that PyPI will accept the name.
 
 ## 3. Validate with users, then share
 

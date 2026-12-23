@@ -148,24 +148,60 @@ def list_issues(
     include_inactive: Annotated[
         bool, typer.Option(help="Include closed, unavailable and stale issues.")
     ] = False,
+    keys: Annotated[
+        bool, typer.Option(help="Print exact ranked issue keys, one per line.")
+    ] = False,
 ):
     """List cached issues by availability and score."""
     with session(ctx) as conn:
-        table = Table("Issue", "Score", "Availability", "AI policy", "External PRs", "Title")
+        issues = storage.ranked(conn, include_inactive=include_inactive, limit=limit)
+        # Do not print invalid keys or terminal controls from corrupted local data.
+        for i in issues:
+            split_key(i.key)
+        if keys:
+            for i in issues:
+                typer.echo(i.key)
+            return
+
+        headers = ("Issue", "Score", "Availability", "AI policy", "External PRs", "Title")
         now = datetime.now(UTC)
-        for i in storage.ranked(conn, include_inactive=include_inactive, limit=limit):
-            availability = (
-                f"{i.availability} (stale)" if storage.is_stale(i, now) else i.availability
-            )
-            table.add_row(
+        rows = [
+            (
                 i.key,
                 str(i.scores.total),
-                availability,
+                f"{i.availability} (stale)" if storage.is_stale(i, now) else i.availability,
                 i.rules.ai,
                 i.rules.participation_signal,
                 safe_text(i.title),
             )
-        Console(markup=False, highlight=False).print(table)
+            for i in issues
+        ]
+        console = Console(markup=False, highlight=False)
+        # Keep the identifier and every decision field intact. The normal table's
+        # six columns use two padding cells each and seven border/separator cells.
+        widths = [
+            max(len(header), max((len(row[n]) for row in rows), default=0))
+            for n, header in enumerate(headers[:-1])
+        ]
+        title_min = 12
+        table_min = sum(widths) + title_min + 3 * len(headers) + 1
+        if rows and console.width < table_min:
+            for key, score, availability, ai, participation, title in rows:
+                typer.echo(
+                    f"{key}\n"
+                    f"  Score: {score} | Availability: {availability}\n"
+                    f"  AI policy: {ai} | External PRs: {participation}\n"
+                    f"  Title: {title}"
+                )
+            return
+
+        table = Table()
+        for header, width in zip(headers[:-1], widths, strict=True):
+            table.add_column(header, min_width=width, no_wrap=True)
+        table.add_column(headers[-1], min_width=title_min)
+        for row in rows:
+            table.add_row(*row)
+        console.print(table)
 
 
 @app.command()

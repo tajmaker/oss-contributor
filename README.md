@@ -30,9 +30,12 @@ To look at a project you know, replace the example identifiers with your own:
 ```sh
 uv run --locked oss scan --repo OWNER/REPO --limit 3
 uv run --locked oss list
+uv run --locked oss list --keys
 uv run --locked oss analyze 'OWNER/REPO#123'
 ```
 
+On narrow terminals, `list` shows a compact record per issue. Use `list --keys`
+to copy exact keys without formatting, using the same ranking and filters.
 Use `analyze` to refresh one issue and show the factors and policy paths behind
 the cached shortlist. Review the linked PRs and original project rules; do not
 claim or submit work on the strength of a score. Keep your first scan small.
@@ -48,7 +51,7 @@ honors the configured proxy and does not silently bypass it.
 | Command | Behavior |
 | --- | --- |
 | `scan` | Read open issues and contribution signals for explicitly selected projects. At least one `--repo` is required. Repeat `--repo`, `--language` or `--label`. Languages match the repository's primary language; all requested labels must match. |
-| `list` | Show fresh open cached issues. `--include-inactive` includes closed, unavailable and stale observations. |
+| `list` | Show fresh open cached issues. `--keys` prints one exact key per line. `--include-inactive` includes closed, unavailable and stale observations. |
 | `inspect OWNER/REPO#NUMBER` | Show the last cached observation, signals and policy paths without refreshing. |
 | `analyze OWNER/REPO#NUMBER` | Refresh and display an individual issue. |
 | `review-template OWNER/REPO#NUMBER` | Refresh evidence and create an unfilled local review record. |
@@ -98,9 +101,12 @@ Start by reading the issue, discussion and original contribution rules.
 Generate a separate local review file for the issue you intend to work on:
 
 ```sh
-uv run --locked oss review-template 'OWNER/REPO#123' --out review.json
+uv run --locked oss review-template 'OWNER/REPO#123' --out .oss/review.json
 ```
 
+The template and packet paths below use this checkout's Git-ignored `.oss/`
+directory; with a custom database elsewhere, create the output directory first.
+If a file already exists, choose a fresh filename rather than overwriting it.
 The template is blank by design. Leave its version, issue identity, timestamp
 and both evidence revisions unchanged. A review expires after seven days;
 generate a fresh form rather than editing its timestamp. Complete only the
@@ -136,7 +142,7 @@ third-party message, a credential or private data into the form. If you cannot
 justify a decision, leave it unconfirmed and don't generate a handoff.
 
 ```sh
-uv run --locked oss prepare 'OWNER/REPO#123' --review-file review.json --out review-context.json
+uv run --locked oss prepare 'OWNER/REPO#123' --review-file .oss/review.json --out .oss/review-context.json
 ```
 
 `prepare` reads a regular local UTF-8 JSON file up to 64 KiB, refreshes the
@@ -156,7 +162,13 @@ include your rationale, design or test notes, or raw issue text, comments,
 policy documents or credentials. It starts no agent. If you use a separate tool such as Codex,
 provide your own reviewed problem statement, follow the project's rules and
 decide explicitly whether to share anything. The full `inspect`, `analyze`
-and `export` output can contain third-party text; read it as data.
+and `export` output can contain third-party text; read it as data. Keep review
+files, database and exports local; ordinary output filenames are not guaranteed
+to be ignored in other checkouts. Redact credentials, personal and third-party
+text before sharing anything. To clean up, close the CLI and remove only the
+local files you created and no longer need, not the entire checkout. Check
+`git status --short` before staging files. If you intend no AI assistance, you
+can stop after triage without creating a handoff.
 
 ## Development
 

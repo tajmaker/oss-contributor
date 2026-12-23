@@ -8,36 +8,54 @@ in SQLite.
 **No GitHub writes, code generation, model calls, or automatic PRs.** A missing
 signal is not permission; check the original sources and decide how to proceed.
 
-**Technical preview, not production-grade policy verification.** The current
-candidate has been tested on Linux and Windows with Python 3.12 and 3.13.
+**[Technical preview](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-23),
+not production-grade policy verification.** The released snapshot has been
+tested on Linux and Windows with Python 3.12 and 3.13.
 The [offline benchmark](docs/benchmark-method.md) documents missed blockers
 and limitations; it is not a real-world accuracy estimate. No independent
 human-user study has been completed. Report ordinary bugs with redacted
 reproduction steps in [GitHub Issues](https://github.com/tajmaker/oss-contributor/issues).
 
+## See what it does
+
+The existing offline demo prints the following lines (excerpt from the
+synthetic fixture, not a real GitHub scan):
+
+```text
+example/demo-project#7: occupied (related open PR #12)
+  Handoff not created: Error: Issue is occupied.
+example/demo-project#8: check discussion (an unconfirmed claim in the discussion)
+  Handoff not created: Error: Choose a local planning intent and the actual intended AI use.
+```
+
+The demo uses the real CLI with mocked responses. It does not use credentials,
+contact GitHub, call a model or retain its temporary database. See the
+[real-workflow case notes](docs/real-workflow-cases.md) for an example from
+public GitHub and an observed limitation.
+
 ## Start here
 
-For the preview candidate, use [uv](https://docs.astral.sh/uv/getting-started/installation/)
-and Python 3.12 or 3.13:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+Python 3.12 or 3.13. Check out the published technical preview:
 
 ```sh
-git clone --branch review/production-readiness https://github.com/tajmaker/oss-contributor.git
+git clone --branch preview-2026-12-23 --single-branch https://github.com/tajmaker/oss-contributor.git
 cd oss-contributor
 git rev-parse HEAD
-uv sync --locked
+```
+
+The expected SHA is `97445adc9f27edaa711de7ad11e1b0b999624f11`. A detached
+HEAD is expected when checking out a tag. If the SHA differs, stop before
+installing. This is a source checkout, not a PyPI release.
+
+```sh
+uv sync --locked --python 3.12
 uv run --locked oss --help
 uv run --locked --offline python examples/offline_demo.py
 ```
 
-The review branch can change; record its commit SHA for repeatable runs and
-bug reports. For an archived release or review, check out its exact documented
-commit before syncing. This is a source checkout, not a PyPI release.
-
-The demo uses an invented repository and mocked GitHub responses. One issue has
-a related open PR; a second needs human review of its policy and an ambiguous
-claim. It exercises the same review-file flow as the real CLI. It does not use your credentials, contact GitHub, call a model, or retain
-its temporary database. Setting up the Python dependencies may need internet
-access; running the demo with those dependencies already installed does not.
+Use `--python 3.13` instead if preferred. Dependency setup may need internet
+access; running the demo with the dependencies already installed does not.
 
 To look at a project you know, replace the example identifiers with your own:
 

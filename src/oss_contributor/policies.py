@@ -1,7 +1,8 @@
 import base64
 import json
 import re
-from hashlib import sha256
+import unicodedata
+from hashlib import sha1, sha256
 from pathlib import PurePosixPath
 from typing import Literal
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
@@ -12,10 +13,11 @@ from .github import DiscoveryError, ScanLimit, repository
 
 PolicyState = Literal["unknown", "review", "permitted", "prohibited"]
 ParticipationSignal = Literal["unknown", "review", "prohibited"]
-POLICY_EVALUATOR_VERSION = 3
+POLICY_EVALUATOR_VERSION = 4
 MAX_POLICY_FILES = 24
 MAX_POLICY_LINKS = 8
 MAX_DOCUMENT_BYTES = 500_000
+MAX_SYMLINK_BYTES = 4096
 GUIDE_DIRS = (".github", ".", "docs")
 DOCUMENT_ERRORS = (DiscoveryError, ValueError, KeyError, TypeError)
 POLICY_FILE = re.compile(
@@ -76,6 +78,15 @@ POLICY_LINK = re.compile(
 )
 
 
+class GuideSymlink(BaseModel):
+    status: Literal["resolved", "unresolved"] = "unresolved"
+    alias_sha: str | None = None
+    target_path: str | None = None
+    target_sha: str | None = None
+    target_mode: str | None = None
+    tree_sha: str | None = None
+
+
 class Rules(BaseModel):
     license: str
     files: list[str]
@@ -95,6 +106,7 @@ class Rules(BaseModel):
     revision: str | None = None
     # Evidence only: a permissive AI rule is not an invitation to work on an issue.
     contribution_guide: str | None = None
+    guide_symlink: GuideSymlink | None = None
     owner_default_status: Literal["not-needed", "found", "unverified"] = "unverified"
 
 
@@ -276,29 +288,195 @@ def guide_entry(entries):
     return None
 
 
+def valid_sha(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) else None
+
+
+def guide_symlink_present(entries):
+    return any(
+        isinstance(e, dict)
+        and e.get("mode") == "120000"
+        and isinstance(path := e.get("path"), str)
+        and PurePosixPath(path).parent.as_posix() in GUIDE_DIRS
+        and PurePosixPath(path).name.casefold().split(".")[0] == "contributing"
+        for e in entries
+    )
+
+
+def symlink_target(path, raw):
+    """One literal, bounded POSIX-relative target, never a URL or local path."""
+    target = raw.decode("utf-8", errors="strict")
+    if (
+        not target
+        or target.startswith("/")
+        or any(unicodedata.category(c) in {"Cc", "Cf"} or c in "\\:" for c in target)
+    ):
+        return None
+    parts = path.split("/")[:-1]
+    descended = False
+    for part in target.split("/"):
+        if part == ".":
+            continue
+        if part == "..":
+            if not parts or descended:
+                return None
+            parts.pop()
+        elif not part:
+            return None
+        else:
+            parts.append(part)
+            descended = True
+    return "/".join(parts) or None
+
+
+def verified_blob(api, repo, entry, limit, cached=None):
+    sha = valid_sha(entry.get("sha"))
+    size = entry.get("size")
+    if not sha or type(size) is not int or not 0 <= size <= limit:
+        return None
+    raw = cached
+    if raw is None:
+        raw = read_document(api.get(f"/repos/{repo}/git/blobs/{sha}").json())
+    if raw is None or len(raw) != size:
+        return None
+    prefix = f"blob {len(raw)}\0".encode("ascii")
+    return raw if sha1(prefix + raw, usedforsecurity=False).hexdigest() == sha else None
+
+
+def resolve_guide_symlink(api, repo, tree, entry, documents, budget):
+    evidence = GuideSymlink(
+        alias_sha=valid_sha(entry.get("sha")), tree_sha=valid_sha(tree.get("sha"))
+    )
+    if (
+        tree.get("truncated") is not False
+        or not evidence.tree_sha
+        or budget < 1
+        or entry.get("type") != "blob"
+    ):
+        return None, None, evidence
+    try:
+        raw = verified_blob(api, repo, entry, MAX_SYMLINK_BYTES)
+        target = symlink_target(entry["path"], raw) if raw is not None else None
+        if target is None:
+            return None, None, evidence
+        evidence.target_path = target
+
+        def parents(path):
+            parts = path.split("/")
+            return {"/".join(parts[:end]) for end in range(1, len(parts))}
+
+        # Exact, unambiguous same-tree directory and file identities only.
+        prefixes = parents(target) | parents(entry["path"])
+        required = prefixes | {target}
+        observed = {}
+        for item in tree["tree"]:
+            if (
+                isinstance(item, dict)
+                and isinstance(name := item.get("path"), str)
+                and name in required
+            ):
+                if name in observed:
+                    return None, None, evidence
+                observed[name] = item
+        for prefix in prefixes:
+            parent = observed.get(prefix, {})
+            if parent.get("type") != "tree" or parent.get("mode") != "040000":
+                return None, None, evidence
+        if target not in observed:
+            return None, None, evidence
+        dest = observed[target]
+        evidence.target_sha = valid_sha(dest.get("sha"))
+        mode = dest.get("mode")
+        evidence.target_mode = mode if isinstance(mode, str) else None
+        if dest.get("type") != "blob" or mode not in {"100644", "100755"}:
+            return None, None, evidence
+        cached = documents.get(target)
+        if cached is None and budget < 2:
+            return None, None, evidence
+        doc = verified_blob(api, repo, dest, MAX_DOCUMENT_BYTES, cached=cached)
+        if doc is not None:
+            evidence.status = "resolved"
+            evidence.tree_sha = None
+            return target, doc, evidence
+    except ScanLimit:
+        raise
+    except DOCUMENT_ERRORS:
+        pass
+    return None, None, evidence
+
+
+def selected_guide_link(url, alias):
+    """Match the known selected alias, including raw GitHub's equivalent URL."""
+    if not alias:
+        return False
+    parsed = urlsplit(url)
+    parts = unquote(parsed.path).strip("/").split("/")
+    expected = unquote(urlsplit(alias).path).strip("/").split("/")
+    if parsed.scheme != "https":
+        return False
+    if parsed.netloc.lower() == "raw.githubusercontent.com":
+        expected.pop(2)
+    elif parsed.netloc.lower() != "github.com":
+        return False
+    return [part.casefold() for part in parts[:2]] == [
+        part.casefold() for part in expected[:2]
+    ] and parts[2:] == expected[2:]
+
+
+class OwnerTreeIncomplete(DiscoveryError):
+    """An observed owner tree is unusable; retain its revision if trustworthy."""
+
+    def __init__(self, state, tree_sha=None):
+        super().__init__("Incomplete default community profile.")
+        self.evidence = {"state": state, "sha": valid_sha(tree_sha)}
+
+
 def owner_default_guide(api, repo):
-    """Read at most metadata, one tree, and one immutable blob from the public .github repo."""
+    """Read one public owner tree and at most two immutable guide blobs."""
     owner_repo = f"{repo.split('/')[0]}/.github"
     if owner_repo == repo:
-        return None, None, None, None
+        return None, None, None, None, None, None
     branch = api.public_repo(owner_repo)["default_branch"]
     tree = api.get(
         f"/repos/{owner_repo}/git/trees/{quote(branch, safe='')}", params={"recursive": 1}
     ).json()
-    if tree["truncated"] is not False or not isinstance(tree["tree"], list):
-        raise DiscoveryError("Incomplete default community profile.")
-    entry = guide_entry(tree["tree"])
-    if not entry:
-        return None, None, None, None
+    if (
+        not isinstance(tree, dict)
+        or not isinstance(entries := tree.get("tree"), list)
+        or type(tree.get("truncated")) is not bool
+    ):
+        raise OwnerTreeIncomplete("malformed")
     root = f"https://github.com/{owner_repo}/blob/{quote(branch)}/"
+    try:
+        entry = guide_entry(entries)
+    except DOCUMENT_ERRORS:
+        if guide_symlink_present(entries):
+            return None, None, None, root, None, GuideSymlink(tree_sha=valid_sha(tree.get("sha")))
+        raise OwnerTreeIncomplete("unverified", tree.get("sha")) from None
+    if not entry:
+        if tree["truncated"] is not False:
+            raise OwnerTreeIncomplete("truncated", tree.get("sha"))
+        return None, None, None, None, None, None
     url = root + quote(entry["path"])
+    if entry.get("mode") == "120000":
+        target, doc, evidence = resolve_guide_symlink(api, owner_repo, tree, entry, {}, 2)
+        return (
+            url,
+            doc,
+            evidence.alias_sha,
+            root,
+            root + quote(target) if target else None,
+            evidence,
+        )
+    if tree["truncated"] is not False:
+        raise OwnerTreeIncomplete("truncated", tree.get("sha"))
     if (
         entry.get("mode") not in {"100644", "100755"}
         or entry.get("type") != "blob"
-        or not re.fullmatch("[0-9a-f]{40}", entry["sha"])
+        or not re.fullmatch(r"[0-9a-f]{40}", entry["sha"])
         or entry["size"] > MAX_DOCUMENT_BYTES
     ):
-        return url, None, entry.get("sha"), root
+        return url, None, entry.get("sha"), root, None, None
     sha = entry["sha"]
     try:
         doc = read_document(api.get(f"/repos/{owner_repo}/git/blobs/{sha}").json())
@@ -306,7 +484,7 @@ def owner_default_guide(api, repo):
         raise
     except DOCUMENT_ERRORS:
         doc = None
-    return url, doc, sha, root
+    return url, doc, sha, root, url, None
 
 
 def read_rules(api, repo, metadata):
@@ -367,33 +545,67 @@ def read_rules(api, repo, metadata):
 
     base = f"https://github.com/{repo}/blob/{quote(branch)}/"
     roots = [base]
-    link_sources = {base + quote(path): doc for path, doc in documents.items()}
     linked_documents = {}
+    guide_symlink = None
     # An unreadable/ambiguous default is a coverage gap, never affirmative evidence.
     try:
         local_guide = guide_entry(entries)
     except DOCUMENT_ERRORS:
         limited = True
         local_guide = None
+        if guide_symlink_present(entries):
+            guide_symlink = GuideSymlink(tree_sha=valid_sha(tree.get("sha")))
     guide = local_guide["path"] if local_guide else None
+    effective_guide = guide
     owner_status = "not-needed" if guide else "unverified"
-    if guide and guide not in documents:
+    if local_guide and local_guide.get("mode") == "120000":
+        target, doc, guide_symlink = resolve_guide_symlink(
+            api, repo, tree, local_guide, documents, MAX_POLICY_FILES - len(paths)
+        )
+        effective_guide = target
+        if doc is not None:
+            documents[target] = doc
+            if target not in paths:
+                paths.append(target)
+        else:
+            unread.append(guide)
+            limited = True
+    elif guide and guide not in documents:
         limited = True
+    link_sources = {base + quote(path): doc for path, doc in documents.items()}
     owner_blob = None
+    owner_tree_gap = None
     if not guide and not limited:
         try:
-            guide, inherited, owner_blob, owner_root = owner_default_guide(api, repo)
+            guide, inherited, owner_blob, owner_root, effective_guide, guide_symlink = (
+                owner_default_guide(api, repo)
+            )
         except ScanLimit:
             raise
+        except OwnerTreeIncomplete as exc:
+            owner_tree_gap = exc.evidence
+            inherited = None
         except DOCUMENT_ERRORS:
             inherited = None
         if inherited is not None:
             owner_status = "found"
             roots.append(owner_root)
-            link_sources[guide] = inherited
-            linked_documents[guide] = inherited
+            link_sources[effective_guide] = inherited
+            linked_documents[effective_guide] = inherited
         else:
+            if guide_symlink is not None and guide:
+                unread.append(guide)
             limited = True
+    alias_url = None
+    effective_url = None
+    if guide_symlink and guide:
+        alias_url = guide if guide.startswith("https://") else base + quote(guide)
+        if guide_symlink.status == "resolved":
+            effective_url = (
+                effective_guide
+                if effective_guide.startswith("https://")
+                else base + quote(effective_guide)
+            )
     links = sorted(
         {
             url
@@ -408,8 +620,17 @@ def read_rules(api, repo, metadata):
     unchecked = []
     remaining_links = set()
     for url in links:
+        source_url = url
         try:
-            doc = read_link(api, url, repo, branch, documents)
+            if selected_guide_link(url, alias_url):
+                # Contents API can follow symlinks against a mutable ref.
+                source_url = effective_url or url
+                doc = link_sources.get(effective_url) if effective_url else None
+            elif selected_guide_link(url, effective_url):
+                source_url = effective_url
+                doc = link_sources[effective_url]
+            else:
+                doc = read_link(api, url, repo, branch, documents)
         except ScanLimit:
             raise
         except DOCUMENT_ERRORS:
@@ -420,7 +641,9 @@ def read_rules(api, repo, metadata):
             linked_documents[url] = doc
             remaining_links.update(
                 policy_links(
-                    doc.decode("utf-8", errors="replace"), url, root=policy_root(url, roots)
+                    doc.decode("utf-8", errors="replace"),
+                    source_url,
+                    root=policy_root(source_url, roots),
                 )
             )
     remaining_links.difference_update(links)
@@ -438,7 +661,9 @@ def read_rules(api, repo, metadata):
         if AI.search(text) or AI.search(PurePosixPath(path).name.replace("_", "-"))
     }
     # A truncated tree cannot establish which guide wins GitHub's path precedence.
-    verified_guide = guide if isinstance(tree, dict) and tree.get("truncated") is False else None
+    verified_guide = (
+        effective_guide if isinstance(tree, dict) and tree.get("truncated") is False else None
+    )
     ai_link_targets = authoritative_ai_links(link_sources, base, verified_guide, roots)
 
     hard_ai_denial = any(
@@ -447,7 +672,7 @@ def read_rules(api, repo, metadata):
         for path, text in ai_documents.items()
     )
     external, external_sources = participation(
-        all_documents, guide, guide_verified=verified_guide is not None
+        all_documents, effective_guide, guide_verified=verified_guide is not None
     )
     ai: PolicyState = "unknown"
     if hard_ai_denial:
@@ -489,15 +714,24 @@ def read_rules(api, repo, metadata):
         guide,
         owner_status,
         owner_blob,
+        owner_tree_gap,
+        guide_symlink.model_dump() if guide_symlink is not None else None,
         license_id,
         ai,
         external,
         tree.get("sha") if isinstance(tree, dict) and tree.get("truncated") else None,
     ]
+    revision = sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+    if (owner_tree_gap is not None and not owner_tree_gap["sha"]) or (
+        guide_symlink and guide_symlink.status == "unresolved" and not guide_symlink.tree_sha
+    ):
+        # No trustworthy revision to bind a manual review to.
+        revision = None
     return Rules(
         license=license_id,
         files=sorted(paths),
         contribution_guide=guide,
+        guide_symlink=guide_symlink,
         owner_default_status=owner_status,
         ai=ai,
         ai_sources=sorted(ai_documents),
@@ -508,7 +742,7 @@ def read_rules(api, repo, metadata):
         unchecked_links=unchecked,
         coverage_limited=limited,
         document_digests=digests,
-        revision=sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest(),
+        revision=revision,
         test_directory=any(
             isinstance(e, dict)
             and e.get("type") == "tree"

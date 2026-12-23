@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import pytest
 from conftest import DATE, KEY
+from rich.text import Text
 from typer.testing import CliRunner
 
 from oss_contributor import cli, discovery, storage
@@ -84,7 +85,8 @@ def test_legacy_observation_remains_readable_not_eligible(upstream, run):
 def test_scan_requires_explicit_repository_before_connect(upstream, tmp_path):
     db = tmp_path / "never-created.db"
     result = CliRunner().invoke(cli.app, ["--db", str(db), "scan"])
-    assert result.exit_code == 2 and "--repo" in result.output
+    # Rich may color the two hyphens separately in CI. Assert the displayed text.
+    assert result.exit_code == 2 and "--repo" in Text.from_ansi(result.output).plain
     assert not db.exists()
     assert not upstream.requests
 

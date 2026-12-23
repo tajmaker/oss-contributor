@@ -84,9 +84,12 @@ def test_existing_or_dangling_symlink_is_never_replaced(tmp_path, target_exists)
         dest.symlink_to(target)
     except (NotImplementedError, OSError) as exc:
         pytest.skip(f"symlinks unavailable on this machine: {exc}")
+    # Windows may return a device-namespace path for this symlink. Compare the
+    # original link value instead of its platform-dependent spelling.
+    original_link = dest.readlink()
     with pytest.raises(FileExistsError):
         cli.output("must not write", dest)
-    assert dest.is_symlink() and dest.readlink() == target
+    assert dest.is_symlink() and dest.readlink() == original_link
     assert target.exists() == target_exists
     if target_exists:
         assert target.read_text(encoding="utf-8") == "unchanged"

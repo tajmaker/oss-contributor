@@ -43,7 +43,12 @@ bounded GitHub GETs     deterministic analysis
 - `policies.py`: bounded discovery of candidate project policy documents and
   one level of links, with file digests and visible coverage gaps. Check a
   public owner-level contribution guide when no equivalent local guide is
-  found. Pattern matches are signals, not legal interpretations or consent.
+  found. Track AI policy and external submission rules separately; a nested
+  or quoted denial is not automatically a project-wide rule. A handoff veto
+  for external submissions requires a clear declaration in the effective
+  guide. Policy revisions include the evaluator version, which must change
+  when interpretation semantics change. Pattern matches are signals, not
+  legal interpretations or consent.
 - `analysis.py`: deterministic feature extraction, availability and ranking;
   activity revision binds the observed issue and relevant discussion evidence.
   Missing timeline comments or a redacted cross-reference require discussion

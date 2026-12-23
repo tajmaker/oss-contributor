@@ -118,6 +118,8 @@ def parse_review(raw: bytes) -> ReviewRecord:
 def _current(issue, review, now):
     if issue.rules.ai == "prohibited":
         raise DiscoveryError("Observed project policy indicates AI use is prohibited.")
+    if issue.rules.participation_signal == "prohibited":
+        raise DiscoveryError("The observed contribution guide prohibits external submissions.")
     if issue.availability in {"closed", "occupied", "unavailable"}:
         raise DiscoveryError(f"Issue is {issue.availability}.")
     if (
@@ -238,6 +240,7 @@ def prepare_reviewed(issue: Issue, raw: bytes, *, now: datetime | None = None) -
         "checked_at": issue.checked.isoformat(),
         "availability": issue.availability,
         "policy_signal": issue.rules.ai,
+        "participation_signal": issue.rules.participation_signal,
         "policy_revision": issue.rules.revision,
         "availability_revision": issue.availability_revision,
         "policy_coverage_limited": issue.rules.coverage_limited,

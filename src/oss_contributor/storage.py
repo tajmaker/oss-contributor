@@ -82,7 +82,7 @@ def ranked(conn, *, include_inactive=False, limit=None):
 
     def order(i):
         return (
-            i.rules.ai == "prohibited",
+            i.rules.ai == "prohibited" or i.rules.participation_signal == "prohibited",
             is_stale(i, now),
             priority[i.availability],
             -i.scores.total,

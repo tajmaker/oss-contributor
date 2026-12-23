@@ -26,6 +26,10 @@
 - Policy discovery considers an owner's public default contribution guide
   when appropriate, records incomplete coverage, and keeps a readable trail
   to the policy sources. These are signals for human review, not permission.
+- Show external-PR policy separately from AI policy. Explicit bans in the
+  effective contribution guide block local handoffs; conditional, quoted,
+  illustrative and unscoped text remains evidence for review. Policy evaluator
+  changes invalidate review files even when source documents are unchanged.
 
 - Local file output no longer exposes a partial destination on write failure.
   Publication uses an atomic no-replace hard link on supported filesystems;

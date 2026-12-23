@@ -281,17 +281,23 @@ def require_matching_packet(path, record):
         raise RuntimeError("The packet does not match the approved evidence revisions.")
 
 
-def classify(record):
+def classify(record, *, include_participation=True):
     # This intentionally combines only the evidence the current CLI produces.
     # Presence of AI permission does NOT imply human invitation or authority.
     if record is None:
         return UNKNOWN
+    external = record["rules"]["participation_signal"] if include_participation else "unknown"
     if (
         record["availability"] in {"closed", "occupied", "unavailable"}
         or record["rules"]["ai"] == "prohibited"
+        or external == "prohibited"
     ):
         return BLOCK
-    if record["availability"] == "check discussion" or record["rules"]["ai"] != "permitted":
+    if (
+        record["availability"] == "check discussion"
+        or record["rules"]["ai"] != "permitted"
+        or external == "review"
+    ):
         return REVIEW
     return CLEAR
 
@@ -344,10 +350,12 @@ def run_case(case, directory):
         "group": case["group"],
         "expected": case["expected"],
         "observed": classify(record),
+        "observed_without_participation": classify(record, include_participation=False),
         "oracle_participation": case["participation"],
         "oracle_reason": case["reason"],
         "availability": record["availability"] if record else None,
         "ai": record["rules"]["ai"] if record else None,
+        "participation_signal": record["rules"]["participation_signal"] if record else None,
         "coverage_limited": record["rules"]["coverage_limited"] if record else None,
         "analyze_failure": failed,
         "packet_without_review": no_review_packet,
@@ -403,7 +411,8 @@ def run_revision_check(kind, directory):
         "fresh_revisions_produce_packet": fresh_packet,
         "old_revision_evidence": stale_reason,
         "passed": (
-            before == after == CLEAR
+            before == after
+            and before in {CLEAR, REVIEW}
             and not stale_packet
             and fresh_packet
             and "changed" in stale_reason
@@ -419,6 +428,9 @@ def summarize(cases, checks):
         "total_cases": len(cases),
         "scored_cases": len(scored),
         "exact_matches": sum(c["expected"] == c["observed"] for c in scored),
+        "exact_matches_without_participation": sum(
+            c["expected"] == c["observed_without_participation"] for c in scored
+        ),
         "oracle_categories": dict(Counter(c["expected"] for c in cases)),
         "observed_categories": dict(Counter(c["observed"] for c in cases)),
         "confusion": {
@@ -478,6 +490,10 @@ def main():
         print(
             f"Matched {summary['exact_matches']}/{summary['scored_cases']} scored cases; "
             f"{summary['total_cases'] - summary['scored_cases']} limitations reported separately."
+        )
+        print(
+            "Legacy projection on the same observations, excluding participation:",
+            f"{summary['exact_matches_without_participation']}/{summary['scored_cases']}.",
         )
         print("Expected vs observed:", json.dumps(summary["confusion"]))
         for case in cases:

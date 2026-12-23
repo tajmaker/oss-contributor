@@ -266,6 +266,32 @@ def test_active_list_and_history_rank_with_policy_and_freshness(upstream, run, t
     assert history[2]["stale"]
 
 
+def test_rank_external_veto_below_active_candidate_even_with_permissive_ai(upstream, run, tmp_path):
+    latest = Issue.model_validate_json(run("analyze", KEY))
+    blocked = latest.model_copy(
+        update={
+            "number": 1,
+            "rules": latest.rules.model_copy(
+                update={"ai": "permitted", "participation_signal": "prohibited"}
+            ),
+        }
+    )
+    with storage.database(tmp_path / "cache.db") as conn:
+        storage.save(conn, [blocked])
+        assert [i.number for i in storage.ranked(conn)] == [7, 1]
+
+
+def test_historical_cache_record_lacks_external_signal(upstream, run, tmp_path):
+    row = json.loads(run("analyze", KEY))
+    row["rules"].pop("participation_signal")
+    row["rules"].pop("participation_sources")
+    with storage.database(tmp_path / "cache.db") as conn:
+        conn.execute("UPDATE issues SET record=?", (json.dumps(row),))
+        issue = storage.get(conn, "example/project", 7)
+        assert issue.rules.participation_signal == "unknown"
+        assert issue.rules.participation_sources == []
+
+
 @pytest.mark.parametrize(
     "policy_url,link",
     [
@@ -293,11 +319,11 @@ def test_nested_policy_and_linked_public_github_policy_are_analyzed(
         "AGENTS.md",
         "docs/contributing/policies/AI_POLICY.md",
     ]
-    assert rules["ai"] == "prohibited"
+    assert rules["ai"] == "review"
     assert rules["policy_links"] == [policy_url]
     assert not rules["unchecked_links"]
     assert rules["policy_links"][0] in rules["ai_sources"]
-    assert "prohibited" in run("prepare", KEY, *reviewed_file(record), ok=False)
+    assert json.loads(run("prepare", KEY, *reviewed_file(record)))["policy_signal"] == "review"
 
 
 def test_offsite_and_private_policy_links_require_review(upstream, run, reviewed_file):
@@ -469,7 +495,8 @@ def test_policy_file_limit_prioritizes_explicit_and_nested_rules(upstream, run, 
         "tools/frontend/CONTRIBUTING.md",
     ]
     assert rules["coverage_limited"]
-    assert rules["ai"] == "prohibited"
+    assert rules["ai"] == "review"
+    assert rules["ai_sources"] == ["docs/policies/AI_POLICY.md"]
 
 
 @pytest.mark.parametrize("status", [404, 410])

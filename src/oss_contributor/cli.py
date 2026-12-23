@@ -151,13 +151,20 @@ def list_issues(
 ):
     """List cached issues by availability and score."""
     with session(ctx) as conn:
-        table = Table("Issue", "Score", "Availability", "AI policy", "Title")
+        table = Table("Issue", "Score", "Availability", "AI policy", "External PRs", "Title")
         now = datetime.now(UTC)
         for i in storage.ranked(conn, include_inactive=include_inactive, limit=limit):
             availability = (
                 f"{i.availability} (stale)" if storage.is_stale(i, now) else i.availability
             )
-            table.add_row(i.key, str(i.scores.total), availability, i.rules.ai, safe_text(i.title))
+            table.add_row(
+                i.key,
+                str(i.scores.total),
+                availability,
+                i.rules.ai,
+                i.rules.participation_signal,
+                safe_text(i.title),
+            )
         Console(markup=False, highlight=False).print(table)
 
 
@@ -277,8 +284,8 @@ def export(
             lines = [
                 "# Discovery results",
                 "",
-                "| Issue | Title | Score | Availability | AI policy |",
-                "| --- | --- | ---: | --- | --- |",
+                "| Issue | Title | Score | Availability | AI policy | External PRs |",
+                "| --- | --- | ---: | --- | --- | --- |",
             ]
             now = datetime.now(UTC)
             for i in records:
@@ -288,7 +295,8 @@ def export(
                     f"{i.availability} (stale)" if storage.is_stale(i, now) else i.availability
                 )
                 lines.append(
-                    f"| [{i.key}]({url}) | {title} | {i.scores.total} | {availability} | {i.rules.ai} |"
+                    f"| [{i.key}]({url}) | {title} | {i.scores.total} | {availability} | "
+                    f"{i.rules.ai} | {i.rules.participation_signal} |"
                 )
             value = "\n".join(lines)
         output(value, out)

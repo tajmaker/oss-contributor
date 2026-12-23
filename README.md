@@ -74,7 +74,16 @@ durability is not guaranteed.
 - **Policy:** selected files on the default branch and a bounded set of linked
   public GitHub documents. AI, test, CLA and DCO signals are heuristics, not
   authoritative interpretations. Off-site or unreadable material needs manual
-  review. A license does not tell you whether AI assistance is welcome.
+  review. Examples and unscoped, nested AI policy text are evidence to read,
+  not project-wide vetoes. A license does not tell you whether AI assistance
+  is welcome. An exact AI ban in a canonical document can block a handoff
+  even when the same rule allows a different kind of assistance; read the
+  original scopes rather than assuming a blanket prohibition.
+- **External PRs:** a separate observation of contribution rules.
+  `prohibited` means a short, explicit refusal in the effective contribution
+  guide. `review` points to guidance that requires interpretation; `unknown`
+  means no relevant readable evidence. None of these states establishes an
+  invitation. Use `analyze` to see the source paths before deciding.
 - **Ranking:** approachability, reproduction hints, demand and testability.
   A code block or a reproduction heading is not a verified repro; reactions
   are not evidence of acceptance. Scores help sort observations, not decide
@@ -133,9 +142,13 @@ uv run --locked oss prepare 'OWNER/REPO#123' --review-file review.json --out rev
 `prepare` reads a regular local UTF-8 JSON file up to 64 KiB, refreshes the
 evidence and compares it with your review file. It
 rejects an empty or outdated review, changed evidence and known hard blockers.
+An explicit external-submission ban blocks the external-contributor handoff
+even if the AI policy is permissive. This is not a judgment about whether
+someone may privately study or reproduce the issue without a handoff.
 An affirmative file is a **local operator statement**, not proof of mentor or
 maintainer permission; the tool cannot verify that your answers are truthful.
-Old confirmation flags are not accepted.
+Old confirmation flags are not accepted. A policy evaluator change invalidates
+an earlier review even when the documents have not changed; refresh the template.
 
 The packet is optional and local. It contains controlled issue identifiers,
 signals, revisions, a review digest and controlled decision values. It does not

@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from .github import DiscoveryError, ScanLimit, repository
 
 PolicyState = Literal["unknown", "review", "permitted", "prohibited"]
+ParticipationSignal = Literal["unknown", "review", "prohibited"]
+POLICY_EVALUATOR_VERSION = 2
 MAX_POLICY_FILES = 24
 MAX_POLICY_LINKS = 8
 MAX_DOCUMENT_BYTES = 500_000
@@ -24,22 +26,46 @@ POLICY_FILE = re.compile(
     re.I,
 )
 AI = re.compile(
-    r"\b(ai|llms?|copilot|chatgpt|claude|codex|artificial intelligence|generative models?)\b", re.I
+    r"\b(?:ai|llms?|copilot|chatgpt|claude|codex|artificial intelligence|"
+    r"(?:generative|language) models?|ии|искусственн\w* интеллект\w*)\b",
+    re.I,
 )
 PERMIT = re.compile(
-    r"(?:#+[ \t]+(?:AI policy|AI guidelines)[ \t]*\n\s*)?"
     r"(?:AI[- ]assisted contributions|AI tools) are (?:allowed|permitted|welcome)[.!]?",
     re.I,
 )
 DENY = re.compile(
-    r"^\s*(?:[-*]\s+)?(?:"
+    r"(?:"
     r"(?:no|(?:we )?do not (?:use|accept))\s+(?:generative\s+)?(?:ai|llms?|copilot)"
     r"(?:[- ](?:assisted|generated))?(?: (?:tools?|code|contributions?|pull requests?))?|"
     r"(?:generative )?(?:ai|llm)(?:[- ](?:assisted|generated))?"
     r"(?: (?:usage|use|tools?|code|contributions?|pull requests?))? (?:is|are) "
-    r"(?:prohibited|forbidden|banned|not (?:permitted|allowed|accepted)))\s*[.!]?\s*$",
-    re.I | re.M,
+    r"(?:prohibited|forbidden|banned|not (?:permitted|allowed|accepted)))[.!]?",
+    re.I,
 )
+SCOPE_HEADING = re.compile(
+    r"#{1,6}[ \t]+(?:AI (?:policy|guidelines)|contributing(?: guidelines)?)[ \t]*", re.I
+)
+AI_POINTER = re.compile(
+    r"(?:(?:see|follow|read) (?:our |the )?)?"
+    r"\[(?:AI (?:policy|guidelines)|LLM policy)\]\(<?[^<>\s)]+>?\)[.]?",
+    re.I,
+)
+PARTICIPATION_CUE = re.compile(
+    r"\b(?:external|outside|outsider)\b.{0,60}\b(?:patch(?:es)?|contribut\w*|pull requests?)\b"
+    r"|\b(?:patch(?:es)?|contribut\w*|pull requests?)\b.{0,60}\b(?:external|outside|outsiders?)\b"
+    r"|\b(?:only (?:current )?(?:maintainers|members)|(?:maintainers|members) only)\b",
+    re.I,
+)
+PARTICIPATION_DENY = re.compile(
+    r"(?:we do not accept (?:external|outside) (?:patches|contributions|pull requests)|"
+    r"(?:external|outside) (?:patches|contributions|pull requests) "
+    r"(?:are not accepted|are prohibited|will be closed)|"
+    r"only (?:current )?maintainers may submit (?:patches|pull requests))[.!]?",
+    re.I,
+)
+MAINTAINER_CHANGES = re.compile(r"only (?:current )?maintainers may submit changes[.!]?", re.I)
+DECLARATIONS = (DENY, PERMIT, PARTICIPATION_DENY, MAINTAINER_CHANGES)
 LINK = re.compile(r"\[([^\]\n]+)\]\(\s*<?([^<>\s)]+)>?", re.I)
 HTTP_LINK = re.compile(r"https?://[^\s<>\])\x60]+", re.I)
 POLICY_LINK = re.compile(
@@ -55,6 +81,8 @@ class Rules(BaseModel):
     files: list[str]
     ai: PolicyState
     ai_sources: list[str]
+    participation_signal: ParticipationSignal = "unknown"
+    participation_sources: list[str] = Field(default_factory=list)
     test_directory: bool
     requires_tests: bool
     unread_files: list[str]
@@ -68,6 +96,72 @@ class Rules(BaseModel):
     # Evidence only: a permissive AI rule is not an invitation to work on an issue.
     contribution_guide: str | None = None
     owner_default_status: Literal["not-needed", "found", "unverified"] = "unverified"
+
+
+def declaration_lines(text: str) -> list[str]:
+    """Extract exact short policy declarations; do not try to parse arbitrary Markdown."""
+    result = []
+    heading = False
+    for raw in text.replace("\r\n", "\n").split("\n"):
+        # 4 spaces or a tab in the leading margin can be code, not prose.
+        if not raw.strip(" \t"):
+            continue
+        if re.match(r"(?: {4}| *\t| {0,3}[-*] {5})", raw):
+            return []
+        line = raw.strip(" ")
+        if not result and not heading and SCOPE_HEADING.fullmatch(line):
+            heading = True
+        else:
+            result.append(re.sub(r"^[-*] +", "", line))
+    return result
+
+
+def policy_statements(text: str) -> list[str]:
+    """Only a document made of recognized, unqualified statements can veto."""
+    statements = [
+        statement
+        for line in declaration_lines(text)
+        for statement in re.split(r"(?<=[.!?]) +", line)
+    ]
+    if all(any(pattern.fullmatch(line) for pattern in DECLARATIONS) for line in statements):
+        return statements
+    return []
+
+
+def authoritative_ai_file(path: str, guide: str | None, *, pointer=False) -> bool:
+    if path == guide:
+        return True
+    name = PurePosixPath(path).name.casefold().split(".")[0]
+    return "/" not in path and (
+        name in {"agents", "governance", "ai"}
+        or (pointer and name == "readme")
+        or name.startswith(("ai-", "ai_", "llm-", "llm_", "generative-ai", "generative_ai"))
+    )
+
+
+def authoritative_ai_links(link_sources, base, guide):
+    """A standalone rule pointer may delegate authority one hop, never a casual citation."""
+    targets = set()
+    for source, doc in link_sources.items():
+        path = unquote(source[len(base) :]) if source.startswith(base) else source
+        if not authoritative_ai_file(path, guide, pointer=True):
+            continue
+        lines = declaration_lines(doc.decode("utf-8", errors="replace"))
+        if len(lines) == 1 and AI_POINTER.fullmatch(lines[0]):
+            targets.update(policy_links(lines[0], source))
+    return targets
+
+
+def participation(all_documents, guide, *, guide_verified):
+    cues = {path for path, text in all_documents.items() if PARTICIPATION_CUE.search(text)}
+    paths = sorted(cues | ({guide} if guide in all_documents else set()))
+    if guide_verified and guide in all_documents:
+        if any(
+            PARTICIPATION_DENY.fullmatch(line) for line in policy_statements(all_documents[guide])
+        ):
+            return "prohibited", paths
+    # Even a policy saying "welcome" requires a separate, scoped operator decision.
+    return ("review" if cues else "unknown"), paths
 
 
 def policy_links(text, base):
@@ -317,10 +411,22 @@ def read_rules(api, repo, metadata):
     ai_documents = {
         path: text
         for path, text in all_documents.items()
-        if AI.search(text) or AI.search(PurePosixPath(path).name)
+        if AI.search(text) or AI.search(PurePosixPath(path).name.replace("_", "-"))
     }
+    # A truncated tree cannot establish which guide wins GitHub's path precedence.
+    verified_guide = guide if isinstance(tree, dict) and tree.get("truncated") is False else None
+    ai_link_targets = authoritative_ai_links(link_sources, base, verified_guide)
+
+    hard_ai_denial = any(
+        (authoritative_ai_file(path, verified_guide) or path in ai_link_targets)
+        and any(DENY.fullmatch(line) for line in policy_statements(text))
+        for path, text in ai_documents.items()
+    )
+    external, external_sources = participation(
+        all_documents, guide, guide_verified=verified_guide is not None
+    )
     ai: PolicyState = "unknown"
-    if any(DENY.search(text) for text in ai_documents.values()):
+    if hard_ai_denial:
         ai = "prohibited"
     elif ai_documents or limited:
         ai = "review"
@@ -332,7 +438,8 @@ def read_rules(api, repo, metadata):
                 path in documents
                 and "/" not in path
                 and PurePosixPath(path).name.casefold().startswith(("ai-", "ai_", "generative-ai"))
-                and PERMIT.fullmatch(text.strip())
+                and len(lines := declaration_lines(text)) == 1
+                and PERMIT.fullmatch(lines[0])
                 for path, text in ai_documents.items()
             )
         ):
@@ -346,6 +453,7 @@ def read_rules(api, repo, metadata):
     # relevant blob changes, including candidates omitted by MAX_POLICY_FILES.
     entries_observed = sorted((path, item.get("sha")) for path, item in candidates.items())
     manifest = [
+        POLICY_EVALUATOR_VERSION,
         repo,
         branch,
         digests,
@@ -358,6 +466,8 @@ def read_rules(api, repo, metadata):
         owner_status,
         owner_blob,
         license_id,
+        ai,
+        external,
         tree.get("sha") if isinstance(tree, dict) and tree.get("truncated") else None,
     ]
     return Rules(
@@ -367,6 +477,8 @@ def read_rules(api, repo, metadata):
         owner_default_status=owner_status,
         ai=ai,
         ai_sources=sorted(ai_documents),
+        participation_signal=external,
+        participation_sources=external_sources,
         unread_files=sorted(unread),
         policy_links=links,
         unchecked_links=unchecked,

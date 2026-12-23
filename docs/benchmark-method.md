@@ -51,12 +51,14 @@ The labels denote an ideal triage outcome based on the complete fixture:
 The cases are 16 availability examples, 13 AI-policy examples, five human
 participation examples, and two limitations. The observed machine verdict is a
 benchmark mapping of real `oss analyze` signals, **not a new CLI field**:
-closed/occupied/unavailable issues or `ai=prohibited` are HARD BLOCK;
-`check discussion` or a non-permissive, non-prohibited AI signal is REVIEW;
-otherwise NO OBSERVED CONFLICT. A failed observation is UNKNOWN. The current
-mapping does not infer eligibility from invitation language. Disagreements
-in human participation cases are reported separately from pure availability
-and AI-policy judgments.
+closed/occupied/unavailable issues, `ai=prohibited`, or
+`participation_signal=prohibited` are HARD BLOCK. Of the remaining observations,
+`check discussion`, a non-permissive AI signal, or
+`participation_signal=review` are REVIEW; the rest are NO OBSERVED CONFLICT.
+A failed observation is UNKNOWN. An unknown participation signal leaves
+the prior projection unchanged; this does not establish eligibility. The
+runner also reports that legacy projection on the **same current** observations.
+Neither projection infers eligibility from invitation language.
 
 L01 hides a real competing PR in the fictional situation: the API snapshot is
 observably identical to the clean control. L02 returns HTTP 403 for an unavailable
@@ -132,6 +134,40 @@ that GitHub normally returns; the fixture labels and digest did not change.
   evidence or a dishonest claim.
 - Both stale-revision controls still rejected the old record and accepted the
   current one, with unchanged machine classification.
+
+## Phase 4: separate external participation evidence
+
+On the unchanged oracle, the combined view matched **23/34** scored cases.
+Ignoring only the new participation signal on those same Phase 4 observations
+matched **26/34**, compared with **25/34** for the actual Phase 3 checkout.
+These are two projections, not interchangeable before/after scores. All
+seven clear oracle cases became combined REVIEW: the benchmark's usual
+guide speaks of conditional availability, and the machine does not infer
+that a human is eligible. H05's generic testing guide did not provide an
+external participation cue. Its unknown participation state left the legacy
+projection clear, which still requires the operator's review.
+
+- The combined view found **8/10** known hard blockers with no false hard
+  block in the scored fixture; H02's outside-submission ban was caught, and
+  the former false veto on P07's fenced example became REVIEW. P03's Russian
+  wording and P04's prose wording still need human interpretation. The
+  conservative short-declaration gate still blocks P13's specific code ban;
+  that does not mean the project forbids all AI use.
+- No packets were made without a valid, current review record. The two missed
+  oracle bans (P03 and P04) still allowed a packet after deliberately false
+  affirmative input, but none of the observed hard vetoes did. All seven
+  clear scenarios produced packets with oracle-aligned operator records.
+  No hard blocker produced a packet with an oracle-aligned record.
+- Both stale-revision checks passed. A separate test changes only the evaluator
+  version and verifies that an otherwise current review is rejected.
+
+Independent cases also found clear limitations beyond the frozen suite.
+For example, a guide containing the lines `No AI-generated contributions.`
+and `Run unit tests.` is REVIEW: the evaluator does not distinguish an
+unqualified policy sentence from an example inside arbitrary prose.
+`AI-generated patches are not accepted.` is also outside the recognized
+short forms. Read the original guide even when automated evidence is neutral,
+and refresh old cached classifications before acting.
 
 Run the benchmark again on the exact checkout to reproduce this diagnostic.
 A first result in a synthetic fixture is not a live acceptance guarantee.

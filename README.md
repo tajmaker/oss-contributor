@@ -112,8 +112,13 @@ durability is not guaranteed.
 ## How to read the evidence
 
 - **Availability:** assignees, progress labels, comments that sound like a
-  claim, and available timeline cross-references. A competing PR that never
-  appeared in the timeline can be missed. Check GitHub directly before starting.
+  claim, and available timeline cross-references. An explicit first-person PR
+  offer at the start of an unindented issue-author paragraph (currently a narrow
+  English heuristic for a non-bot GitHub account) is also a `check discussion`
+  cue, reported as `issue_author_pr_offer` in `analyze`. Obvious questions,
+  yes/no prompts and some same-line retractions are excluded. An offer is not an
+  assignment or proof of competing work. A competing PR that never appeared in
+  the timeline can be missed. Check GitHub directly before starting.
 - **Policy:** selected files on the default branch and a bounded set of linked
   public GitHub documents. AI, test, CLA and DCO signals are heuristics, not
   authoritative interpretations. Off-site or unreadable material needs manual

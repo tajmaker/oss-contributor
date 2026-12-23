@@ -35,6 +35,106 @@ def claims_issue(body, actor):
     return bool(CLAIM.search(content))
 
 
+ISSUE_AUTHOR_PR_OFFER = re.compile(
+    r"^(?:"
+    r"(?:i(?:['’]m| am) )?happy to|"
+    r"i(?:['’]d| would) be happy to|"
+    r"i(?:['’]ll| will| can| could| would like to)"
+    r") (?:open|submit|create|send) (?:a|an|the) (?:pr|pull request)\b",
+    re.I,
+)
+
+ISSUE_OFFER_AMBIGUOUS = re.compile(
+    r"\?|\[(?:yes\s*/\s*no|no\s*/\s*yes|y\s*/\s*n|n\s*/\s*y)\]"
+    r"|\bi(?: (?:will|can|could|would) not| (?:won|can|couldn|wouldn)['’]t|"
+    r" cannot|(?:['’]ll|['’]d) not)\b",
+    re.I,
+)
+_RAW_OFFER_TAGS = "pre|code|blockquote|template|textarea|script|style"
+_RAW_OFFER_TOKEN = re.compile(
+    rf"(?is)<!--.*?(?:-->|$)|</(?P<close>{_RAW_OFFER_TAGS})\s*>"
+    rf"|<(?P<open>{_RAW_OFFER_TAGS})(?=[\s/>]|$)"
+)
+_RAW_OFFER_ATTRIBUTES = re.compile(r"""(?:[^<>"']|"[^"]*"|'[^']*')*>""")
+
+
+def _mask_raw_offer_text(body):
+    """Blank selected hidden/code/quote blocks, including nested raw HTML.
+
+    An ambiguous opener or mismatched closer causes the rest of a raw block to
+    be ignored. This is a bounded token scan, not a general Markdown parser.
+    """
+
+    def blank(text):
+        return re.sub(r"[^\r\n]", " ", text)
+
+    parts = []
+    stack = []
+    cursor = position = 0
+    while token := _RAW_OFFER_TOKEN.search(body, position):
+        position = token.end()
+        if token[0].startswith("<!--"):
+            if not stack:
+                parts.extend((body[cursor : token.start()], blank(token[0])))
+                cursor = position
+            continue
+        if opener := token["open"]:
+            if not stack:
+                parts.append(body[cursor : token.start()])
+                cursor = token.start()
+            stack.append(opener.casefold())
+            attributes = _RAW_OFFER_ATTRIBUTES.match(body, position)
+            if attributes is None:
+                break
+            position = attributes.end()
+        elif stack:
+            if token["close"].casefold() != stack[-1]:
+                break
+            stack.pop()
+            if not stack:
+                parts.append(blank(body[cursor:position]))
+                cursor = position
+    parts.append(blank(body[cursor:]) if stack else body[cursor:])
+    return "".join(parts)
+
+
+def issue_author_offers_pr(body, author):
+    """Notice a narrow issue-body offer from a non-bot account, not an assignment."""
+    if not isinstance(author, dict) or author.get("type") != "User":
+        return False
+    login = author.get("login")
+    if not isinstance(login, str) or not login.strip() or login.casefold().endswith("[bot]"):
+        return False
+    # Remove hidden text and raw code/quotations without manufacturing a new line.
+    body = _mask_raw_offer_text(body)
+    fence = None
+    paragraph_start = True
+    for line in body.splitlines():
+        if fence:
+            closing = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", line)
+            if closing and closing[1].startswith(fence):
+                fence = None
+            continue
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = opening[1]
+            paragraph_start = False
+            continue
+        if not line.strip():
+            paragraph_start = True
+            continue
+        # Only an unindented paragraph's first line. This also excludes Markdown
+        # list/quote continuations, indented examples, and checkbox templates.
+        if (
+            paragraph_start
+            and ISSUE_AUTHOR_PR_OFFER.match(line)
+            and not ISSUE_OFFER_AMBIGUOUS.search(line)
+        ):
+            return True
+        paragraph_start = False
+    return False
+
+
 class Scores(BaseModel):
     approachability: int = Field(ge=0, le=25)
     reproducibility: int = Field(ge=0, le=25)
@@ -179,6 +279,7 @@ class Issue(BaseModel):
     comments: int
     last_comment: datetime | None
     claim_signal: bool
+    issue_author_pr_offer: bool = False  # Older observations have no such evidence.
     linked_pulls: list[Pull]
     unresolved_link: bool
     timeline_incomplete: bool = False
@@ -326,7 +427,8 @@ def observe(api, repo, raw, rules, checked):
     labels = [item["name"] for item in raw["labels"]]
     normalized = {label.casefold() for label in labels}
     pulls = {}
-    claim = bool(normalized & CLAIM_LABELS)
+    author_offer = issue_author_offers_pr(raw.get("body") or "", raw.get("user"))
+    claim = bool(normalized & CLAIM_LABELS) or author_offer
     unresolved = False
     last_comment = None
     observed_comments = 0
@@ -349,6 +451,9 @@ def observe(api, repo, raw, rules, checked):
         sorted(a["login"] for a in raw["assignees"]),
         raw["comments"],
     )
+    if author_offer:
+        # Newly detected evidence invalidates old worksheets for affected issues.
+        note("issue-author-pr-offer", True)
     message = f"Invalid GitHub timeline evidence for {repo}#{raw['number']}."
     for event in api.pages(f"/repos/{repo}/issues/{raw['number']}/timeline"):
         kind = event.get("event")
@@ -452,6 +557,7 @@ def observe(api, repo, raw, rules, checked):
         comments=raw["comments"],
         last_comment=last_comment,
         claim_signal=claim,
+        issue_author_pr_offer=author_offer,
         linked_pulls=sorted(pulls.values(), key=lambda p: p.number),
         unresolved_link=unresolved,
         timeline_incomplete=timeline_incomplete,

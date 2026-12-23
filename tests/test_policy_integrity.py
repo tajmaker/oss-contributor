@@ -287,3 +287,157 @@ def test_evaluator_update_invalidates_old_review_even_when_documents_unchanged(
     assert before["rules"]["document_digests"] == after["rules"]["document_digests"]
     assert before["availability_revision"] == after["availability_revision"]
     assert before["rules"]["revision"] != after["rules"]["revision"]
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "expected"),
+    [
+        ("README.md", "/CONTRIBUTING.md", "CONTRIBUTING.md"),
+        ("docs/AGENTS.md", "/CONTRIBUTING.md?plain=1#review", "CONTRIBUTING.md"),
+        ("docs/AGENTS.md", "/docs/AI_POLICY.md", "docs/AI_POLICY.md"),
+    ],
+)
+def test_repository_root_policy_links_use_known_ref(upstream, run, source, target, expected):
+    upstream.files[source] = f"[Contribution guidelines]({target})"
+    upstream.files[expected] = "Review the contribution rules."
+    root = "https://github.com/example/project/blob/main/"
+    rules = read_rules(run)
+    assert rules["policy_links"] == [root + expected]
+    assert not rules["unchecked_links"]
+    assert not rules["coverage_limited"]
+
+
+def test_root_policy_pointer_keeps_authoritative_scope(upstream, run):
+    upstream.files[".github/CONTRIBUTING.md"] = "See our [AI policy](/docs/AI_POLICY.md)."
+    upstream.files["docs/AI_POLICY.md"] = "No AI-generated contributions."
+    rules = read_rules(run)
+    assert rules["ai"] == "prohibited"
+    assert not rules["unchecked_links"]
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        (
+            "/CONTRIBUTING.md?plain=1#review",
+            "https://github.com/example/project/blob/release/v2/CONTRIBUTING.md",
+        ),
+        (
+            "/../other/blob/main/CONTRIBUTING.md",
+            "https://github.com/example/project/blob/release/v2/../other/blob/main/CONTRIBUTING.md",
+        ),
+        (
+            "/%2e%2e/CONTRIBUTING.md",
+            "https://github.com/example/project/blob/release/v2/%2e%2e/CONTRIBUTING.md",
+        ),
+        ("//example.org/CONTRIBUTING.md", "https://example.org/CONTRIBUTING.md"),
+        ("https://elsewhere.example/CONTRIBUTING.md", "https://elsewhere.example/CONTRIBUTING.md"),
+        ("https://github.com/CONTRIBUTING.md", "https://github.com/CONTRIBUTING.md"),
+    ],
+)
+def test_root_policy_link_resolution_preserves_explicit_url_boundaries(target, expected):
+    root = "https://github.com/example/project/blob/release/v2/"
+    assert list(
+        policies.policy_links(
+            f"[Contribution guidelines]({target})", root + "docs/AGENTS.md", root=root
+        )
+    ) == [expected]
+
+
+def test_unsafe_root_policy_links_are_unchecked_without_extra_fetch(upstream, run):
+    upstream.files["README.md"] = (
+        "[Contribution guidelines](/../other/blob/main/CONTRIBUTING.md)\n"
+        "[Contribution guidelines](/%2e%2e/CONTRIBUTING.md)\n"
+        "[Contribution guidelines](//offsite.example/CONTRIBUTING.md)\n"
+        "[Contribution guidelines](https://github.com/CONTRIBUTING.md)"
+    )
+    rules = read_rules(run)
+    assert set(rules["unchecked_links"]) == set(rules["policy_links"])
+    assert len(rules["unchecked_links"]) == 4
+    assert rules["coverage_limited"]
+    assert all(req.url.path.startswith(ROOT) for req in upstream.requests)
+
+
+def test_inherited_owner_guide_root_link_uses_owner_repo_ref(upstream, run):
+    del upstream.files[".github/CONTRIBUTING.md"]
+    owner_defaults(upstream, [guide(".github/CONTRIBUTING.md")])
+    upstream.extra_routes[OWNER + "/git/blobs/" + "a" * 40] = response(
+        {
+            "encoding": "base64",
+            "content": base64.b64encode(b"See our [AI policy](/docs/AI_POLICY.md).").decode(),
+        }
+    )
+    upstream.extra_routes[OWNER + "/contents/docs/AI_POLICY.md"] = response(
+        {
+            "encoding": "base64",
+            "content": base64.b64encode(b"No AI-generated contributions.").decode(),
+        }
+    )
+    rules = read_rules(run)
+    assert rules["policy_links"] == [
+        "https://github.com/example/.github/blob/main/docs/AI_POLICY.md"
+    ]
+    assert rules["ai"] == "prohibited"
+    assert not rules["unchecked_links"]
+    request = next(
+        req for req in upstream.requests if req.url.path.endswith("/contents/docs/AI_POLICY.md")
+    )
+    assert request.url.params["ref"] == "main"
+
+
+def test_root_link_in_one_hop_document_stays_unchecked(upstream, run):
+    upstream.files["README.md"] = "[Contribution guidelines](/docs/handbook.md)"
+    upstream.extra_routes[ROOT + "/contents/docs/handbook.md"] = response(
+        {
+            "encoding": "base64",
+            "content": base64.b64encode(b"[AI policy](/docs/second-hop.md)").decode(),
+        }
+    )
+    root = "https://github.com/example/project/blob/main/"
+    rules = read_rules(run)
+    assert rules["policy_links"] == [root + "docs/handbook.md"]
+    assert rules["unchecked_links"] == [root + "docs/second-hop.md"]
+    assert rules["coverage_limited"]
+    assert not any(
+        req.url.path.endswith("/contents/docs/second-hop.md") for req in upstream.requests
+    )
+
+
+def test_unknown_source_root_is_not_guessed():
+    source = "https://example.org/docs/handbook.md"
+    assert list(policies.policy_links("[Contribution guidelines](/CONTRIBUTING.md)", source)) == [
+        "https://example.org/CONTRIBUTING.md"
+    ]
+
+
+def test_recorded_deck_readme_root_link_with_slash_ref(upstream, run):
+    # From visgl/deck.gl README.md (blob 65cb53f26ac03d02cf3e4b68b3441ef5d56fb4cd).
+    from hashlib import sha256
+
+    upstream.metadata["default_branch"] = "release/v2"
+    upstream.files["README.md"] = (
+        "deck.gl is part of vis.gl, an [OpenJS Foundation](https://openjsf.org/) project. "
+        "Read the [contribution guidelines](/CONTRIBUTING.md) if you are interested in contributing."
+    )
+    upstream.files["CONTRIBUTING.md"] = "PRs and bug reports are welcome."
+    upstream.extra_routes[ROOT + "/git/trees/release/v2"] = response(
+        {
+            "truncated": False,
+            "tree": [
+                {
+                    "path": name,
+                    "type": "blob",
+                    "mode": "100644",
+                    "sha": sha256(name.encode()).hexdigest()[:40],
+                    "size": len(contents.encode()),
+                }
+                for name, contents in upstream.files.items()
+            ],
+        }
+    )
+    rules = read_rules(run)
+    assert rules["policy_links"] == [
+        "https://github.com/example/project/blob/release/v2/CONTRIBUTING.md"
+    ]
+    assert not rules["coverage_limited"]
+    assert not any("/contents/" in req.url.path for req in upstream.requests)

@@ -12,7 +12,7 @@ from .github import DiscoveryError, ScanLimit, repository
 
 PolicyState = Literal["unknown", "review", "permitted", "prohibited"]
 ParticipationSignal = Literal["unknown", "review", "prohibited"]
-POLICY_EVALUATOR_VERSION = 2
+POLICY_EVALUATOR_VERSION = 3
 MAX_POLICY_FILES = 24
 MAX_POLICY_LINKS = 8
 MAX_DOCUMENT_BYTES = 500_000
@@ -139,7 +139,7 @@ def authoritative_ai_file(path: str, guide: str | None, *, pointer=False) -> boo
     )
 
 
-def authoritative_ai_links(link_sources, base, guide):
+def authoritative_ai_links(link_sources, base, guide, roots):
     """A standalone rule pointer may delegate authority one hop, never a casual citation."""
     targets = set()
     for source, doc in link_sources.items():
@@ -148,7 +148,7 @@ def authoritative_ai_links(link_sources, base, guide):
             continue
         lines = declaration_lines(doc.decode("utf-8", errors="replace"))
         if len(lines) == 1 and AI_POINTER.fullmatch(lines[0]):
-            targets.update(policy_links(lines[0], source))
+            targets.update(policy_links(lines[0], source, root=policy_root(source, roots)))
     return targets
 
 
@@ -164,7 +164,11 @@ def participation(all_documents, guide, *, guide_verified):
     return ("review" if cues else "unknown"), paths
 
 
-def policy_links(text, base):
+def policy_root(source, roots):
+    return next((root for root in roots if source.startswith(root)), None)
+
+
+def policy_links(text, base, *, root=None):
     targets = LINK.findall(text)
     plain_text = LINK.sub("", text)
     targets.extend(("", url.rstrip(".,;")) for url in HTTP_LINK.findall(plain_text))
@@ -172,7 +176,18 @@ def policy_links(text, base):
         if target.startswith("#"):
             continue
         try:
-            url = urlsplit(urljoin(base, target))
+            # GitHub Markdown root-relative paths refer to the repository/ref,
+            # not the github.com site. Only use an explicitly known source root.
+            # Preserve dot segments here: read_link rejects traversal before any lookup.
+            if (
+                root
+                and base.startswith(root)
+                and target.startswith("/")
+                and not target.startswith("//")
+            ):
+                url = urlsplit(root + target[1:])
+            else:
+                url = urlsplit(urljoin(base, target))
             if (
                 url.scheme not in {"http", "https"}
                 or not url.hostname
@@ -265,7 +280,7 @@ def owner_default_guide(api, repo):
     """Read at most metadata, one tree, and one immutable blob from the public .github repo."""
     owner_repo = f"{repo.split('/')[0]}/.github"
     if owner_repo == repo:
-        return None, None, None
+        return None, None, None, None
     branch = api.public_repo(owner_repo)["default_branch"]
     tree = api.get(
         f"/repos/{owner_repo}/git/trees/{quote(branch, safe='')}", params={"recursive": 1}
@@ -274,15 +289,16 @@ def owner_default_guide(api, repo):
         raise DiscoveryError("Incomplete default community profile.")
     entry = guide_entry(tree["tree"])
     if not entry:
-        return None, None, None
-    url = f"https://github.com/{owner_repo}/blob/{quote(branch)}/{quote(entry['path'])}"
+        return None, None, None, None
+    root = f"https://github.com/{owner_repo}/blob/{quote(branch)}/"
+    url = root + quote(entry["path"])
     if (
         entry.get("mode") not in {"100644", "100755"}
         or entry.get("type") != "blob"
         or not re.fullmatch("[0-9a-f]{40}", entry["sha"])
         or entry["size"] > MAX_DOCUMENT_BYTES
     ):
-        return url, None, entry.get("sha")
+        return url, None, entry.get("sha"), root
     sha = entry["sha"]
     try:
         doc = read_document(api.get(f"/repos/{owner_repo}/git/blobs/{sha}").json())
@@ -290,7 +306,7 @@ def owner_default_guide(api, repo):
         raise
     except DOCUMENT_ERRORS:
         doc = None
-    return url, doc, sha
+    return url, doc, sha, root
 
 
 def read_rules(api, repo, metadata):
@@ -350,6 +366,7 @@ def read_rules(api, repo, metadata):
             documents[path] = doc
 
     base = f"https://github.com/{repo}/blob/{quote(branch)}/"
+    roots = [base]
     link_sources = {base + quote(path): doc for path, doc in documents.items()}
     linked_documents = {}
     # An unreadable/ambiguous default is a coverage gap, never affirmative evidence.
@@ -365,13 +382,14 @@ def read_rules(api, repo, metadata):
     owner_blob = None
     if not guide and not limited:
         try:
-            guide, inherited, owner_blob = owner_default_guide(api, repo)
+            guide, inherited, owner_blob, owner_root = owner_default_guide(api, repo)
         except ScanLimit:
             raise
         except DOCUMENT_ERRORS:
             inherited = None
         if inherited is not None:
             owner_status = "found"
+            roots.append(owner_root)
             link_sources[guide] = inherited
             linked_documents[guide] = inherited
         else:
@@ -380,7 +398,9 @@ def read_rules(api, repo, metadata):
         {
             url
             for source, doc in link_sources.items()
-            for url in policy_links(doc.decode("utf-8", errors="replace"), source)
+            for url in policy_links(
+                doc.decode("utf-8", errors="replace"), source, root=policy_root(source, roots)
+            )
         }
     )
     limited |= len(links) > MAX_POLICY_LINKS
@@ -398,7 +418,11 @@ def read_rules(api, repo, metadata):
             unchecked.append(url)
         else:
             linked_documents[url] = doc
-            remaining_links.update(policy_links(doc.decode("utf-8", errors="replace"), url))
+            remaining_links.update(
+                policy_links(
+                    doc.decode("utf-8", errors="replace"), url, root=policy_root(url, roots)
+                )
+            )
     remaining_links.difference_update(links)
     unchecked += sorted(remaining_links)[:MAX_POLICY_LINKS]
     limited |= bool(unread or unchecked)
@@ -415,7 +439,7 @@ def read_rules(api, repo, metadata):
     }
     # A truncated tree cannot establish which guide wins GitHub's path precedence.
     verified_guide = guide if isinstance(tree, dict) and tree.get("truncated") is False else None
-    ai_link_targets = authoritative_ai_links(link_sources, base, verified_guide)
+    ai_link_targets = authoritative_ai_links(link_sources, base, verified_guide, roots)
 
     hard_ai_denial = any(
         (authoritative_ai_file(path, verified_guide) or path in ai_link_targets)

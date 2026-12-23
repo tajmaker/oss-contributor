@@ -59,6 +59,71 @@ class ProblemSignals(BaseModel):
     actual_behavior_mentioned: bool
 
 
+def has_to_reproduce_section(body):
+    """Recognize the named Markdown section, not proof that its steps work."""
+    if "to reproduce" not in body.casefold():
+        return False
+    # Blank comments and raw code examples without manufacturing headings.
+    body = re.sub(
+        r"(?is)<!--.*?(?:-->|$)|<(pre|code)\b[^<>]*>.*?(?:</\1\s*>|$)",
+        lambda match: re.sub(r"[^\r\n]", " ", match[0]),
+        body,
+    )
+    section = False
+    fence = None
+    fence_example = False
+    quoted = False
+    for line in body.splitlines():
+        if fence:
+            closing = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", line)
+            if closing and closing[1].startswith(fence):
+                fence = None
+                continue
+            if fence_example:
+                continue
+        else:
+            if re.match(r"^[ \t]*>", line):
+                quoted = True
+                continue
+            heading = re.match(r"^ {0,3}#{1,6}[ \t]+(.*)$", line)
+            if heading:
+                quoted = False
+                section = bool(
+                    re.fullmatch(r"to reproduce[ \t]*:?(?:[ \t]+#+)?[ \t]*", heading[1], re.I)
+                )
+                continue
+            # An unmarked paragraph continuing a quote is not a local instruction.
+            if quoted:
+                if line.strip():
+                    continue
+                quoted = False
+            opening = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+            if opening:
+                fence = opening[1]
+                language = opening[2].strip().casefold().split(maxsplit=1)
+                # Explicit code fences can be reproduction evidence, but Markdown
+                # templates and ambiguous unlabeled examples are not new steps.
+                fence_example = not language or language[0] in {"md", "markdown", "mdx"}
+                continue
+        if section:
+            content = re.sub(r"^(?:[-*+]|\d+[.)])(?:\s+|$)", "", line.strip())
+            content = re.sub(r"^\[[ xX]\](?:\s+|$)", "", content)
+            if re.fullmatch(r"(?:\s*</?[a-zA-Z][^<>]*>)+\s*", content):
+                continue
+            content = content.strip(" *_`.:;!?").casefold()
+            if any(char.isalnum() for char in content) and content not in {
+                "n/a",
+                "na",
+                "none",
+                "not applicable",
+                "no response",
+                "todo",
+                "tbd",
+            }:
+                return True
+    return False
+
+
 def problem_signals(body, labels):
     kind = next(
         (name for name in ("bug", "enhancement", "documentation") if name in labels), "unspecified"
@@ -69,6 +134,7 @@ def problem_signals(body, labels):
             re.search(
                 r"\b(?:steps to reproduce|minimal repro(?:duction)?|reproducer)\b", body, re.I
             )
+            or has_to_reproduce_section(body)
         ),
         code_example_found=bool(re.search(r"\x60{3}[^\n]*\n\s*[^\s\x60][\s\S]*?\x60{3}", body)),
         expected_behavior_mentioned=bool(

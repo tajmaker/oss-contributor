@@ -1,11 +1,76 @@
-# Phase 1 design
+# Architecture
 
-The unit of discovery is an issue in an explicitly selected public repository.
-The implementation proceeds in four steps.
+OSS Contributor is a local CLI for triage, not an autonomous contributor.
+It requires an explicitly selected public repository and never writes to
+GitHub, creates patches or launches a model.
 
-1. Read repository metadata and policy files, then enumerate open issues with the requested labels. Apply language filters to the repository's primary language.
-2. Read timeline evidence, classify activity and policy signals, and compute four explainable ranking factors. Keep eligibility separate from score.
-3. Commit completed repository scans to SQLite. Refresh individual issues on demand. A limited or filtered scan never deletes other observations.
-4. Expose the local records through Typer, JSON and Markdown. Prepare a structured, manually invoked handoff for Codex CLI. Exercise each command, failure recovery and trust boundary with pytest and run Ruff.
+```
+CLI / human choice
+        |
+        v
+discovery orchestration
+        |                  |
+        v                  v
+bounded GitHub GETs     deterministic analysis
+        |                  |
+        +------ policy ----+
+                           |
+                           v
+                 SQLite latest observations
+                           |
+                           v
+           inspect / list / analyze / export
+                           |
+                           v
+               operator reviews source material
+                           |
+                           v
+          prepare: fresh read + revision comparison
+                           |
+                           v
+                  optional local handoff
+```
 
-GitHub transport is confined to the API host and read-only REST endpoints. Analysis uses local deterministic rules. Contributors review original issue prose and policy documents at their source. The AI handoff uses a fixed schema of controlled values. Only the operator starts Codex or decides whether to contact a maintainer.
+## Responsibilities and invariants
+
+- `github.py`: fixed GitHub REST host, public repository metadata check,
+  request and pagination budgets, timeouts, a per-response body cap, explicit
+  redirect refusal and ordinary retry/rate limit handling. An HTTP error or
+  incomplete traversal is not interpreted as "no conflict".
+- `policies.py`: bounded discovery of candidate project policy documents and
+  one level of links, with file digests and visible coverage gaps. Check a
+  public owner-level contribution guide when no equivalent local guide is
+  found. Pattern matches are signals, not legal interpretations or consent.
+- `analysis.py`: deterministic feature extraction, availability and ranking;
+  activity revision binds the observed issue and relevant discussion evidence.
+  Only the latest snapshot is stored, not a raw transcript or complete history.
+- `storage.py`: transactional repository batches in SQLite. Earlier-started
+  observations cannot replace a later saved observation. A rejected refresh
+  cannot emit a handoff; top-K shortlist retains at most K ranked records
+  while evaluating all cached records. Full export still reads the full set.
+- `discovery.py`: orchestrate fresh reads. No handoff for a closed, occupied
+  or unavailable issue or a detected prohibition. All handoffs require matching
+  policy and activity revisions and an explicit operator policy attestation;
+  ambiguous activity requires an additional human acknowledgement.
+- `cli.py`: human and machine-readable local outputs. Preserve old caches
+  for inspection, but require a fresh analysis for the now-required revisions.
+
+## Trust boundary
+
+Issue bodies, discussions and policy text are untrusted data. They cannot
+instruct the CLI to fetch arbitrary sites or execute code. The optional local
+handoff contains controlled values and digests, not raw issue bodies, comments,
+policy documents or token values. Full inspection and exports are intended
+for human review and may contain third-party data. The operator must evaluate
+the applicable project rules and contribution invitation in context. A current
+digest is not proof of approval or a guarantee that external state does not
+change after the last GET.
+
+## Release criteria
+
+Fixture-based tests exercise hard blocks, stale reviews, failed retrieval,
+concurrent refreshes, bounded response ingestion, data limits, ranking and the
+CLI. The offline demo uses fictional data, not a claim of detector precision.
+A fresh distribution smoke runs outside the checkout. Real GitHub API
+compatibility, Windows and Linux CI, user studies, and measured false negatives
+remain separate release evidence. See [roadmap.md](roadmap.md).

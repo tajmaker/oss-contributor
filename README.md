@@ -1,119 +1,121 @@
 # OSS Contributor
 
-A local CLI for discovering open issues in public GitHub repositories,
-checking contribution rules, and preparing a structured handoff for Codex.
+A local, read-only CLI for checking whether a public GitHub issue is worth
+working on, before you write a patch. Scan projects you already use, inspect
+signs of competing work and contribution rules, and keep the latest observations
+in SQLite.
 
-## Quick start
+**No GitHub writes, code generation, model calls, or automatic PRs.** A missing
+signal is not permission; check the original sources and decide how to proceed.
 
-Install Python 3.12+ and uv. Run these commands from the repository root in
-PowerShell.
+## Start here
 
-```powershell
+From a source checkout with [uv](https://docs.astral.sh/uv/getting-started/installation/)
+and Python 3.12 or newer:
+
+```sh
 uv sync --locked
-uv run --locked oss scan --repo maplibre/maplibre-gl-js --language TypeScript --label bug --limit 5
-uv run --locked oss list
-uv run --locked oss status
-uv run --locked oss export --format markdown --out issues.md
+uv run --locked oss --help
+uv run --locked --offline python examples/offline_demo.py
 ```
 
-GitHub's public API works without credentials. For larger scans, supply a
-read-only token through `GITHUB_TOKEN` or `GH_TOKEN` in the process
-environment. The CLI uses it only in requests to GitHub's API. It does not
-read the GitHub CLI credential store.
+The demo uses an invented repository and mocked GitHub responses. One issue has
+a related open PR; a second needs human review of its policy and an ambiguous
+claim. It does not use your credentials, contact GitHub, call a model, or retain
+its temporary database. Setting up the Python dependencies may need internet
+access; running the demo with those dependencies already installed does not.
+
+To look at a project you know, replace the example identifiers with your own:
+
+```sh
+uv run --locked oss scan --repo OWNER/REPO --limit 3
+uv run --locked oss list
+uv run --locked oss analyze 'OWNER/REPO#123'
+```
+
+Use `analyze` to refresh one issue and show the factors and policy paths behind
+the cached shortlist. Review the linked PRs and original project rules; do not
+claim or submit work on the strength of a score. Keep your first scan small.
+The public GitHub API can be used without a token. If you need one, supply a
+least-privilege read-only token via `GITHUB_TOKEN` or `GH_TOKEN`; the CLI does
+not read the GitHub CLI credential store. If your configured proxy uses SOCKS,
+install the optional dependency with `uv sync --locked --extra socks` and
+include `--extra socks` in subsequent `uv run --locked` commands. The CLI
+honors the configured proxy and does not silently bypass it.
 
 ## Commands
 
 | Command | Behavior |
 | --- | --- |
-| `scan` | Enumerate recently updated open issues. Repeat `--repo`, `--language` or `--label`. Match any requested primary repository language and require all supplied labels. The default limit is 10 new observations and up to 10 rechecks per repository. |
-| `list` | Show fresh open issues. Use `--include-inactive` for closed, unavailable or stale observations. |
-| `inspect OWNER/REPO#NUMBER` | Show a cached issue with evidence, policy paths and score factors. |
-| `analyze OWNER/REPO#NUMBER` | Refresh and show one issue. |
-| `prepare OWNER/REPO#NUMBER` | Refresh the issue and generate a JSON handoff. |
-| `status` | Show the cache size and the most recent observation time. |
-| `export` | Export cached history with freshness and availability indicators in `json` or `markdown`. |
+| `scan` | Read open issues and contribution signals for explicitly selected projects. At least one `--repo` is required. Repeat `--repo`, `--language` or `--label`. Languages match the repository's primary language; all requested labels must match. |
+| `list` | Show fresh open cached issues. `--include-inactive` includes closed, unavailable and stale observations. |
+| `inspect OWNER/REPO#NUMBER` | Show the last cached observation, signals and policy paths without refreshing. |
+| `analyze OWNER/REPO#NUMBER` | Refresh and display an individual issue. |
+| `prepare OWNER/REPO#NUMBER` | Recheck evidence and export a local structured handoff for human-reviewed follow-up. |
+| `status` | Show cache size and the time of the most recent observation. |
+| `export` | Export cached observations to JSON or Markdown. |
 
-With no repository flags, `scan` uses MapLibre GL JS, MapLibre Native, Ollama,
-llama.cpp, OSRM Backend and Ferrostar. The default database is
-`.oss/discovery.sqlite3`. Set `OSS_DB` or place `--db PATH` before the
-subcommand to select another database. `prepare` and `export` print to
-standard output by default. `--out` creates a new UTF-8 file.
+The database defaults to `.oss/discovery.sqlite3`. Set `OSS_DB` or pass
+`--db PATH` before a subcommand to use a different file.
+`prepare` and `export` write to standard output by default; `--out` creates
+a new UTF-8 file instead of overwriting an existing file.
 
-## Review an issue for Codex
+## How to read the evidence
 
-Copy an issue identifier from `oss list`, then run `oss analyze` with that
-identifier. Check the project policy files and the GitHub issue discussion.
-Use `--policy-reviewed` only after verifying that the project permits the
-intended AI use. Pass the value of `rules.revision` from that analysis with
-`--policy-revision`. If the CLI flags an ambiguous claim or link, check it before
-using `--availability-reviewed`. An assigned or closed issue, an open or
-merged related PR, or a detected AI prohibition blocks the handoff.
+- **Availability:** assignees, progress labels, comments that sound like a
+  claim, and available timeline cross-references. A competing PR that never
+  appeared in the timeline can be missed. Check GitHub directly before starting.
+- **Policy:** selected files on the default branch and a bounded set of linked
+  public GitHub documents. AI, test, CLA and DCO signals are heuristics, not
+  authoritative interpretations. Off-site or unreadable material needs manual
+  review. A license does not tell you whether AI assistance is welcome.
+- **Ranking:** approachability, reproduction hints, demand and testability.
+  A code block or a reproduction heading is not a verified repro; reactions
+  are not evidence of acceptance. Scores help sort observations, not decide
+  whether a contribution is permitted.
+- **Freshness:** cached observations can be stale, even before the seven-day
+  threshold. Refresh before acting. Scans are bounded by pagination and a
+  request budget; API failure or rate limiting is not a clean result.
 
-The commands below use an illustrative identifier. Substitute the issue
-selected for review.
+## Optional handoff
 
-```powershell
-$analysis = uv run --locked oss analyze 'owner/repo#123' | ConvertFrom-Json
-$analysis.rules
-# Review the listed policy sources before confirming.
-uv run --locked oss prepare 'owner/repo#123' --policy-reviewed --policy-revision $analysis.rules.revision --out codex-context.json
+After `analyze`, open the project rules and discussion yourself. Confirm that
+your **intended use** is allowed, check that the issue is still open for
+contribution, and keep third-party text out of model instructions.
+
+The first release milestone requires human confirmation even for an apparently
+permissive policy. After reviewing the sources, provide `--policy-reviewed`,
+`--policy-revision` from `rules.revision`, and `--availability-revision` from
+`availability_revision` in the fresh `analyze` result. Add
+`--availability-reviewed` only when it says `check discussion` and you have
+reviewed the conflicting evidence.
+
+```sh
+uv run --locked oss prepare 'OWNER/REPO#123' --policy-reviewed --policy-revision POLICY_REVISION --availability-revision ACTIVITY_REVISION --out review-context.json
 ```
 
-Open Codex CLI in an appropriate public-project workspace and explicitly ask
-it to read the generated JSON. Provide a problem description you reviewed
-yourself. The JSON includes the public issue identifier, issue signals,
-ranking factors, policy revision and review status. It excludes raw issue text, comments,
-repository documents and credentials. The CLI uses read-only GitHub requests
-and performs no external writes.
+Replace both revision placeholders with the observed values. `prepare`
+refreshes before generating the packet; if the evidence changes, inspect the new
+result instead of reusing an old confirmation. Hard blockers such as a detected
+prohibition or an occupied issue cannot be cleared with a review flag.
 
-## Ranking and evidence
-
-Issues with a detected AI prohibition rank below every other issue.
-Freshness and availability determine order within each policy group, followed
-by score. The score sums four factors worth up to 25 points each. Approachability uses difficulty
-labels. Reproducibility uses mentions of reproduction steps and code examples.
-Demand uses reactions, comments and the `help wanted` label. Testability uses
-the repository's test directory and contribution guidance.
-
-Availability uses assignees, progress labels, multilingual claim phrases,
-common claim commands and PR
-cross-references from the GitHub issue timeline. Ambiguous development
-links and cross-repository PR references are flagged for manual review.
-Informal claims and PRs missing from the timeline can be missed. Every scan
-rechecks up to `--limit` cached issues outside the current results, oldest
-first. Closed issues and issues the API reports as unavailable stay in the
-history. Observations seven days old or older are stale. Use `analyze` for
-an immediate refresh of an individual issue.
-
-Policy discovery checks up to 24 files with common policy names in the
-default branch, including nested directories. Explicit AI policies,
-`AGENTS.md` and `CONTRIBUTING.md` take priority over general project files.
-The CLI records GitHub's SPDX value and signals about AI, tests, DCO sign-off and CLAs. It checks one
-level of up to eight policy links to files in public GitHub repositories
-through the GitHub API. Off-site and unchecked links appear in `inspect`
-and `analyze` for manual review. An unreadable file is recorded alongside
-the files that were successfully read. Incomplete coverage and ambiguous
-or unknown policies require confirmation. The policy revision fingerprints the
-read documents and records coverage gaps. `prepare` checks the revision
-again, so a change to the observed documents or gaps requires renewed review.
-Pages the CLI could not read still require manual review.
-A detected prohibition blocks handoff. Ranked exports are for human review
-and may contain third-party text.
-
-Pagination is capped at 10 pages per endpoint traversal. Each scan has a
-shared default budget of 200 API attempts, including retries. Change it with
-`--request-budget` within the range 1–1,000. A failed repository scan
-preserves that repository's previous cache, continues to the next repository
-and returns a nonzero exit status. An exhausted budget or an active rate
-limit stops the scan and preserves repositories already committed.
+The packet is optional and local. It contains controlled issue identifiers,
+signals and revisions, not raw issue text, comments, policy documents or
+credentials. It starts no agent. If you use a separate tool such as Codex,
+provide your own reviewed problem statement, follow the project's rules and
+decide explicitly whether to share anything. The full `inspect`, `analyze`
+and `export` output can contain third-party text; read it as data.
 
 ## Development
 
-```powershell
+```sh
 uv sync --locked
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked pytest
 ```
 
-See [Phase 1 design](docs/design.md). MIT licensed.
+See the [design](docs/design.md), [release roadmap](docs/roadmap.md),
+[changelog](CHANGELOG.md), [contribution guide](CONTRIBUTING.md) and
+[security policy](SECURITY.md).
+Licensed under [MIT](LICENSE).

@@ -58,32 +58,41 @@ def refresh(api, conn, key):
             save(conn, [previous.model_copy(update={"state": "unavailable", "checked": checked})])
         raise
     issue = observe(api, repo, raw, read_rules(api, repo, metadata), checked)
-    save(conn, [issue])
+    if save(conn, [issue]) != 1:
+        raise DiscoveryError(
+            "A newer observation or conflicting timestamp is cached. Refresh again."
+        )
     return issue
 
 
-def handoff(issue, policy_reviewed, availability_reviewed, policy_revision=None):
+def handoff(
+    issue, policy_reviewed, availability_reviewed, policy_revision=None, availability_revision=None
+):
     if issue.rules.ai == "prohibited":
         raise DiscoveryError(
             "Project policy indicates AI use is prohibited. See inspect for sources."
         )
-    if issue.rules.ai != "permitted" and not policy_reviewed:
+    if not policy_reviewed:
         raise DiscoveryError(
-            "Review the project's AI policy first. Confirm permission with --policy-reviewed."
+            "Review the project's contribution rules, participation requirements and intended AI use. "
+            "Confirm with --policy-reviewed."
         )
-    if policy_reviewed:
-        if not policy_revision:
-            raise DiscoveryError("Pass the revision from analyze with --policy-revision.")
-        if policy_revision != issue.rules.revision:
-            raise DiscoveryError(
-                "The policy revision changed. Review the current rules with analyze."
-            )
+    if not policy_revision:
+        raise DiscoveryError("Pass the revision from analyze with --policy-revision.")
+    if policy_revision != issue.rules.revision:
+        raise DiscoveryError("The policy revision changed. Review the current rules with analyze.")
     if issue.availability in {"closed", "occupied", "unavailable"}:
         raise DiscoveryError(f"Issue is {issue.availability}.")
     if issue.availability == "check discussion" and not availability_reviewed:
         raise DiscoveryError(
             "Check the discussion and links, then confirm with --availability-reviewed."
         )
+    if not issue.availability_revision:
+        raise DiscoveryError("Activity revision missing; refresh this issue with analyze.")
+    if not availability_revision:
+        raise DiscoveryError("Pass the revision from analyze with --availability-revision.")
+    if availability_revision != issue.availability_revision:
+        raise DiscoveryError("Issue activity changed. Review the current discussion with analyze.")
     # Only controlled types and the validated public identifier cross the AI boundary.
     return {
         "schema_version": 1,
@@ -95,6 +104,7 @@ def handoff(issue, policy_reviewed, availability_reviewed, policy_revision=None)
         "policy_revision": issue.rules.revision,
         "policy_coverage_limited": issue.rules.coverage_limited,
         "availability_reviewed_by_operator": availability_reviewed,
+        "availability_revision": issue.availability_revision,
         "comment_count": issue.comments,
         "related_pr_numbers": [p.number for p in issue.linked_pulls],
         "problem_signals": issue.problem.model_dump(),

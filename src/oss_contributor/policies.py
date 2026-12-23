@@ -14,6 +14,7 @@ PolicyState = Literal["unknown", "review", "permitted", "prohibited"]
 MAX_POLICY_FILES = 24
 MAX_POLICY_LINKS = 8
 MAX_DOCUMENT_BYTES = 500_000
+GUIDE_DIRS = (".github", ".", "docs")
 DOCUMENT_ERRORS = (DiscoveryError, ValueError, KeyError, TypeError)
 POLICY_FILE = re.compile(
     r"(contributing(?:[-_](?:guidelines|guide|policy))?|agents|readme|governance|"
@@ -64,6 +65,9 @@ class Rules(BaseModel):
     coverage_limited: bool = False
     document_digests: dict[str, str] = Field(default_factory=dict)
     revision: str | None = None
+    # Evidence only: a permissive AI rule is not an invitation to work on an issue.
+    contribution_guide: str | None = None
+    owner_default_status: Literal["not-needed", "found", "unverified"] = "unverified"
 
 
 def policy_links(text, base):
@@ -145,8 +149,59 @@ def read_link(api, url, repo, branch, documents):
     return read_document(payload)
 
 
+def guide_entry(entries):
+    """Use GitHub's directory precedence; do not guess between same-directory guides."""
+    by_directory = {directory: [] for directory in GUIDE_DIRS}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise DiscoveryError("Invalid policy tree entry.")
+        directory, _, name = entry["path"].rpartition("/")
+        matches = by_directory.get(directory or ".")
+        if matches is not None and name.casefold().split(".")[0] == "contributing":
+            matches.append(entry)
+    for matches in by_directory.values():
+        if len(matches) > 1:
+            raise DiscoveryError("Ambiguous contributing guidance.")
+        if matches:
+            return matches[0]
+    return None
+
+
+def owner_default_guide(api, repo):
+    """Read at most metadata, one tree, and one immutable blob from the public .github repo."""
+    owner_repo = f"{repo.split('/')[0]}/.github"
+    if owner_repo == repo:
+        return None, None, None
+    branch = api.public_repo(owner_repo)["default_branch"]
+    tree = api.get(
+        f"/repos/{owner_repo}/git/trees/{quote(branch, safe='')}", params={"recursive": 1}
+    ).json()
+    if tree["truncated"] is not False or not isinstance(tree["tree"], list):
+        raise DiscoveryError("Incomplete default community profile.")
+    entry = guide_entry(tree["tree"])
+    if not entry:
+        return None, None, None
+    url = f"https://github.com/{owner_repo}/blob/{quote(branch)}/{quote(entry['path'])}"
+    if (
+        entry.get("mode") not in {"100644", "100755"}
+        or entry.get("type") != "blob"
+        or not re.fullmatch("[0-9a-f]{40}", entry["sha"])
+        or entry["size"] > MAX_DOCUMENT_BYTES
+    ):
+        return url, None, entry.get("sha")
+    sha = entry["sha"]
+    try:
+        doc = read_document(api.get(f"/repos/{owner_repo}/git/blobs/{sha}").json())
+    except ScanLimit:
+        raise
+    except DOCUMENT_ERRORS:
+        doc = None
+    return url, doc, sha
+
+
 def read_rules(api, repo, metadata):
     branch = metadata.get("default_branch") or ""
+    tree = {}
     try:
         tree = api.get(
             f"/repos/{repo}/git/trees/{quote(branch, safe='')}", params={"recursive": 1}
@@ -201,17 +256,42 @@ def read_rules(api, repo, metadata):
             documents[path] = doc
 
     base = f"https://github.com/{repo}/blob/{quote(branch)}/"
+    link_sources = {base + quote(path): doc for path, doc in documents.items()}
+    linked_documents = {}
+    # An unreadable/ambiguous default is a coverage gap, never affirmative evidence.
+    try:
+        local_guide = guide_entry(entries)
+    except DOCUMENT_ERRORS:
+        limited = True
+        local_guide = None
+    guide = local_guide["path"] if local_guide else None
+    owner_status = "not-needed" if guide else "unverified"
+    if guide and guide not in documents:
+        limited = True
+    owner_blob = None
+    if not guide and not limited:
+        try:
+            guide, inherited, owner_blob = owner_default_guide(api, repo)
+        except ScanLimit:
+            raise
+        except DOCUMENT_ERRORS:
+            inherited = None
+        if inherited is not None:
+            owner_status = "found"
+            link_sources[guide] = inherited
+            linked_documents[guide] = inherited
+        else:
+            limited = True
     links = sorted(
         {
             url
-            for path, doc in documents.items()
-            for url in policy_links(doc.decode("utf-8", errors="replace"), base + quote(path))
+            for source, doc in link_sources.items()
+            for url in policy_links(doc.decode("utf-8", errors="replace"), source)
         }
     )
     limited |= len(links) > MAX_POLICY_LINKS
     links = links[:MAX_POLICY_LINKS]
     unchecked = []
-    linked_documents = {}
     remaining_links = set()
     for url in links:
         try:
@@ -250,6 +330,7 @@ def read_rules(api, repo, metadata):
             and not limited
             and all(
                 path in documents
+                and "/" not in path
                 and PurePosixPath(path).name.casefold().startswith(("ai-", "ai_", "generative-ai"))
                 and PERMIT.fullmatch(text.strip())
                 for path, text in ai_documents.items()
@@ -260,10 +341,30 @@ def read_rules(api, repo, metadata):
     def mentions(pattern):
         return any(re.search(pattern, text, re.I) for text in all_documents.values())
 
-    manifest = [repo, branch, digests, sorted(paths), sorted(unread), links, unchecked, limited]
+    license_id = (metadata.get("license") or {}).get("spdx_id") or "unknown"
+    # Incomplete reads must not silently reuse a previous confirmation after the
+    # relevant blob changes, including candidates omitted by MAX_POLICY_FILES.
+    entries_observed = sorted((path, item.get("sha")) for path, item in candidates.items())
+    manifest = [
+        repo,
+        branch,
+        digests,
+        entries_observed,
+        sorted(unread),
+        links,
+        unchecked,
+        limited,
+        guide,
+        owner_status,
+        owner_blob,
+        license_id,
+        tree.get("sha") if isinstance(tree, dict) and tree.get("truncated") else None,
+    ]
     return Rules(
-        license=(metadata.get("license") or {}).get("spdx_id") or "unknown",
+        license=license_id,
         files=sorted(paths),
+        contribution_guide=guide,
+        owner_default_status=owner_status,
         ai=ai,
         ai_sources=sorted(ai_documents),
         unread_files=sorted(unread),

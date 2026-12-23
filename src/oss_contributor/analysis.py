@@ -1,5 +1,7 @@
+import json
 import re
 from datetime import datetime
+from hashlib import sha256
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -91,6 +93,7 @@ class Issue(BaseModel):
     claim_signal: bool
     linked_pulls: list[Pull]
     unresolved_link: bool
+    availability_revision: str | None = None  # Older caches remain readable.
     updated: datetime
     checked: datetime
     rules: Rules
@@ -137,12 +140,40 @@ def observe(api, repo, raw, rules, checked):
     claim = bool(normalized & CLAIM_LABELS)
     unresolved = False
     last_comment = None
+    revision = sha256()
+
+    def note(*values):
+        # Hash only the public issue and its observed activity; never retain comment text.
+        revision.update(json.dumps(values, separators=(",", ":")).encode() + b"\n")
+
+    note(
+        repo,
+        raw["number"],
+        raw["state"],
+        raw["updated_at"],
+        raw.get("title"),
+        raw.get("body"),
+        sorted(normalized),
+        sorted(a["login"] for a in raw["assignees"]),
+        raw["comments"],
+    )
     for event in api.pages(f"/repos/{repo}/issues/{raw['number']}/timeline"):
         if event["event"] == "commented":
             timestamp = datetime.fromisoformat(event["created_at"])
             last_comment = max(last_comment or timestamp, timestamp)
+            actor = event.get("actor") or event.get("user") or {}
+            note(
+                "comment",
+                event.get("id"),
+                event["created_at"],
+                event.get("updated_at"),
+                actor.get("login"),
+                actor.get("type"),
+                event.get("body"),
+            )
             claim |= claims_issue(event)
         if event["event"] == "connected":
+            note("connected", event.get("id"), event.get("created_at"))
             unresolved = True
         if event["event"] != "cross-referenced":
             continue
@@ -151,6 +182,7 @@ def observe(api, repo, raw, rules, checked):
             continue
         # Never import identifiers, titles or bodies from another (possibly private) repository.
         if (source.get("repository_url") or "").lower() != f"https://api.github.com/repos/{repo}":
+            note("external-reference", event.get("id"), event.get("created_at"))
             unresolved = True
             continue
         number = int(source["number"])
@@ -159,6 +191,7 @@ def observe(api, repo, raw, rules, checked):
             details = api.get(f"/repos/{repo}/pulls/{number}").json()
         state = "merged" if details.get("merged_at") else source.get("state")
         pull = Pull(number=number, state=state or "unknown")
+        note("pull", number, pull.state)
         pulls[pull.number] = pull
     problem = problem_signals(raw.get("body") or "", normalized)
     return Issue(
@@ -173,6 +206,7 @@ def observe(api, repo, raw, rules, checked):
         claim_signal=claim,
         linked_pulls=sorted(pulls.values(), key=lambda p: p.number),
         unresolved_link=unresolved,
+        availability_revision=revision.hexdigest(),
         updated=raw["updated_at"],
         checked=checked,
         rules=rules,

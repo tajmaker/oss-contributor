@@ -10,17 +10,11 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-DEFAULT_REPOS = (
-    "maplibre/maplibre-gl-js",
-    "maplibre/maplibre-native",
-    "ollama/ollama",
-    "ggml-org/llama.cpp",
-    "Project-OSRM/osrm-backend",
-    "stadiaMaps/ferrostar",
-)
 REPO = r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.-]{1,100}"
 DEFAULT_REQUEST_BUDGET = 200
 MAX_PAGES = 10
+# A page can contain up to 100 issue or timeline records; cap the buffered JSON.
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 class DiscoveryError(Exception):
@@ -48,9 +42,20 @@ def connect(request_budget=DEFAULT_REQUEST_BUDGET):
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     if token := os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
-    with httpx.Client(
-        base_url="https://api.github.com", headers=headers, timeout=20, follow_redirects=False
-    ) as client:
+    try:
+        client = httpx.Client(
+            base_url="https://api.github.com", headers=headers, timeout=20, follow_redirects=False
+        )
+    except ImportError:
+        raise DiscoveryError(
+            "GitHub HTTP client dependency missing. For SOCKS proxies, install "
+            "oss-contributor[socks]."
+        ) from None
+    except (OSError, ValueError, httpx.InvalidURL):
+        raise DiscoveryError(
+            "Invalid GitHub HTTP client proxy or TLS certificate settings."
+        ) from None
+    with client:
         yield GitHub(client, request_budget=request_budget)
 
 
@@ -73,6 +78,29 @@ def retry_delay(response, attempt):
     return max(1, math.ceil(delay))
 
 
+def read_response(response, path):
+    # The request asks for identity encoding. Reject other encodings before
+    # iteration so a small compressed chunk cannot inflate past the limit.
+    if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+        raise DiscoveryError(f"Unexpected GitHub response encoding for {path}.")
+    limit_error = f"GitHub response exceeds {MAX_RESPONSE_BYTES} bytes for {path}."
+    length = response.headers.get("Content-Length", "").strip().lstrip("0")
+    if length.isascii() and length.isdecimal():
+        if len(length) > len(str(MAX_RESPONSE_BYTES)) or int(length) > MAX_RESPONSE_BYTES:
+            raise DiscoveryError(limit_error)
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        if len(chunk) > MAX_RESPONSE_BYTES - len(body):
+            raise DiscoveryError(limit_error)
+        body.extend(chunk)
+    return httpx.Response(
+        response.status_code,
+        headers=response.headers,
+        content=bytes(body),
+        request=response.request,
+    )
+
+
 class GitHub:
     def __init__(self, client, *, request_budget=DEFAULT_REQUEST_BUDGET, max_pages=MAX_PAGES):
         self.client = client
@@ -87,36 +115,47 @@ class GitHub:
                 raise ScanLimit("GitHub request budget exhausted.")
             self.requests_left -= 1
             try:
-                response = self.client.get(path, params=params)
-            except httpx.TransportError as exc:
+                with self.client.stream(
+                    "GET",
+                    path,
+                    params=params,
+                    headers={"Accept-Encoding": "identity"},
+                    follow_redirects=False,
+                ) as response:
+                    status = response.status_code
+                    if status == 200:
+                        return read_response(response, path)
+                    limited = status == 429 or (
+                        status == 403
+                        and (
+                            "retry-after" in response.headers
+                            or response.headers.get("x-ratelimit-remaining") == "0"
+                            or "rate limit" in read_response(response, path).text.lower()
+                        )
+                    )
+                    delay = (
+                        retry_delay(response, attempt)
+                        if limited or status in {500, 502, 503, 504}
+                        else None
+                    )
+            except httpx.TransportError:
                 if attempt == 2:
-                    raise DiscoveryError(f"Network failure while reading {path}.") from exc
+                    raise DiscoveryError(f"Network failure while reading {path}.") from None
                 time.sleep(2**attempt)
                 continue
-            if response.status_code == 200:
-                return response
-            limited = response.status_code == 429 or (
-                response.status_code == 403
-                and (
-                    "retry-after" in response.headers
-                    or response.headers.get("x-ratelimit-remaining") == "0"
-                    or "rate limit" in response.text.lower()
-                )
-            )
-            if limited or response.status_code in {500, 502, 503, 504}:
-                delay = retry_delay(response, attempt)
+            if delay is not None:
                 if delay <= 10 and attempt < 2:
                     time.sleep(delay)
                     continue
                 if limited:
                     raise ScanLimit(f"GitHub rate limit on {path}. Retry in {delay}s or later.")
-            raise GitHubStatus(response.status_code, path)
+            raise GitHubStatus(status, path)
 
     def pages(self, path, **params) -> Iterator[dict]:
         for page in range(1, self.max_pages + 1):
             response = self.get(path, params={**params, "per_page": 100, "page": page})
             items = response.json()
-            if not isinstance(items, list):
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
                 raise DiscoveryError(f"Unexpected response for {path}.")
             yield from items
             if "next" not in response.links:
@@ -129,7 +168,10 @@ class GitHub:
         )
 
     def public_repo(self, repo):
-        data = self.get(f"/repos/{repository(repo)}").json()
+        path = f"/repos/{repository(repo)}"
+        data = self.get(path).json()
+        if not isinstance(data, dict):
+            raise DiscoveryError(f"Unexpected response for {path}.")
         if data.get("visibility") != "public" or data.get("private") is not False:
             raise DiscoveryError(f"Only public repositories are supported: {repo}.")
         return data

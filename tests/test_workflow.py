@@ -12,7 +12,13 @@ from oss_contributor.analysis import Issue
 
 
 def policy_confirmation(record):
-    return "--policy-reviewed", "--policy-revision", record["rules"]["revision"]
+    return (
+        "--policy-reviewed",
+        "--policy-revision",
+        record["rules"]["revision"],
+        "--availability-revision",
+        record["availability_revision"],
+    )
 
 
 def test_all_commands_with_dedup_and_export(upstream, run, tmp_path):
@@ -144,7 +150,12 @@ def test_ambiguous_activity_checked_before_handoff(upstream, run):
     assert record["last_comment"] == DATE and record["claim_signal"]
     assert record["unresolved_link"] and record["linked_pulls"] == []
     assert "--availability-reviewed" in run("prepare", KEY, *policy_confirmation(record), ok=False)
-    packet = run("prepare", KEY, *policy_confirmation(record), "--availability-reviewed")
+    packet = run(
+        "prepare",
+        KEY,
+        *policy_confirmation(record),
+        "--availability-reviewed",
+    )
     assert "private/secret" not in packet and "315" not in json.dumps(
         json.loads(packet)["related_pr_numbers"]
     )
@@ -183,10 +194,14 @@ def test_rules_find_unqualified_policy_and_contributor_requirements(upstream, ru
     upstream.files[".github/CONTRIBUTING.md"] = (
         "Read the Contributor License Agreement and add a Signed-off-by footer."
     )
-    rules = json.loads(run("analyze", KEY))["rules"]
+    record = json.loads(run("analyze", KEY))
+    rules = record["rules"]
     assert rules["signoff_mentioned"] and rules["cla_mentioned"]
     assert rules["ai_sources"] == ["AI_POLICY.md"]
-    assert json.loads(run("prepare", KEY))["policy_signal"] == "permitted"
+    assert (
+        json.loads(run("prepare", KEY, *policy_confirmation(record)))["policy_signal"]
+        == "permitted"
+    )
     upstream.files["AGENTS.md"] = "AI contributions must be disclosed."
     assert "--policy-reviewed" in run("prepare", KEY, ok=False)
 

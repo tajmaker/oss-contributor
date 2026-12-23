@@ -15,7 +15,6 @@ from rich.table import Table
 from . import storage
 from .discovery import handoff, refresh, scan_repo, split_key
 from .github import (
-    DEFAULT_REPOS,
     DEFAULT_REQUEST_BUDGET,
     DiscoveryError,
     ScanLimit,
@@ -77,8 +76,8 @@ class Format(str, Enum):
 def scan(
     ctx: typer.Context,
     repo: Annotated[
-        list[str] | None, typer.Option(help="Repeat for multiple repositories.")
-    ] = None,
+        list[str], typer.Option(help="Public owner/repo to scan; repeat for multiple.")
+    ],
     language: Annotated[list[str] | None, typer.Option(help="Any listed primary language.")] = None,
     label: Annotated[list[str] | None, typer.Option(help="Require all listed labels.")] = None,
     limit: Annotated[int, typer.Option(min=1, help="Maximum issues per repository.")] = 10,
@@ -88,7 +87,7 @@ def scan(
 ):
     """Find open issues, inspect project guidance and save observations."""
     with session(ctx) as conn, connect(request_budget=request_budget) as api:
-        repos = dict.fromkeys(repository(r) for r in (repo or DEFAULT_REPOS))
+        repos = dict.fromkeys(repository(r) for r in repo)
         languages = {lang.casefold() for lang in language or []}
         failed = False
         for name in repos:
@@ -120,7 +119,7 @@ def list_issues(
     with session(ctx) as conn:
         table = Table("Issue", "Score", "Availability", "AI policy", "Title")
         now = datetime.now(UTC)
-        for i in storage.ranked(conn, include_inactive=include_inactive)[:limit]:
+        for i in storage.ranked(conn, include_inactive=include_inactive, limit=limit):
             availability = (
                 f"{i.availability} (stale)" if storage.is_stale(i, now) else i.availability
             )
@@ -156,12 +155,17 @@ def prepare(
     availability_reviewed: Annotated[
         bool, typer.Option(help="I checked ambiguous activity and links.")
     ] = False,
+    availability_revision: Annotated[
+        str | None, typer.Option(help="Activity revision shown by analyze for manual confirmation.")
+    ] = None,
     out: Annotated[Path | None, typer.Option(help="Create a new UTF-8 JSON file.")] = None,
 ):
     """Recheck live evidence and generate a structured context for Codex CLI."""
     with session(ctx) as conn, connect() as api:
         issue = refresh(api, conn, key)
-        packet = handoff(issue, policy_reviewed, availability_reviewed, policy_revision)
+        packet = handoff(
+            issue, policy_reviewed, availability_reviewed, policy_revision, availability_revision
+        )
         output(json.dumps(packet, indent=2), out)
 
 

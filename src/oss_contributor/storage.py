@@ -1,6 +1,7 @@
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
+from heapq import nsmallest
 from pathlib import Path
 
 from .analysis import Issue
@@ -28,14 +29,14 @@ def database(path: Path):
 
 def save(conn, issues):
     with conn:
-        conn.executemany(
+        return conn.executemany(
             """
             INSERT INTO issues(repo, number, checked, record) VALUES (?, ?, ?, ?)
             ON CONFLICT(repo, number) DO UPDATE SET checked=excluded.checked, record=excluded.record
-            WHERE excluded.checked >= issues.checked
+            WHERE excluded.checked > issues.checked OR excluded.record = issues.record
         """,
             [(v.repo, v.number, v.checked.isoformat(), v.model_dump_json()) for v in issues],
-        )
+        ).rowcount
 
 
 def find(conn, repo, number):
@@ -64,13 +65,13 @@ def is_stale(issue, now):
     return now - issue.checked >= FRESH_FOR
 
 
-def ranked(conn, *, include_inactive=False):
+def ranked(conn, *, include_inactive=False, limit=None):
     now = datetime.now(UTC)
-    issues = [
+    issues = (
         Issue.model_validate_json(row[0]) for row in conn.execute("SELECT record FROM issues")
-    ]
+    )
     if not include_inactive:
-        issues = [i for i in issues if i.state == "open" and not is_stale(i, now)]
+        issues = (i for i in issues if i.state == "open" and not is_stale(i, now))
     priority = {
         "no conflict found": 0,
         "check discussion": 1,
@@ -78,14 +79,16 @@ def ranked(conn, *, include_inactive=False):
         "closed": 3,
         "unavailable": 4,
     }
-    return sorted(
-        issues,
-        key=lambda i: (
+
+    def order(i):
+        return (
             i.rules.ai == "prohibited",
             is_stale(i, now),
             priority[i.availability],
             -i.scores.total,
             i.repo,
             i.number,
-        ),
-    )
+        )
+
+    # Export needs the whole ranking; list only retains the best K records.
+    return sorted(issues, key=order) if limit is None else nsmallest(limit, issues, key=order)

@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import Enum
@@ -15,7 +16,7 @@ from rich.console import Console
 from rich.table import Table
 
 from . import storage
-from .discovery import handoff, refresh, scan_repo, split_key
+from .discovery import refresh, scan_repo, split_key
 from .github import (
     DEFAULT_REQUEST_BUDGET,
     DiscoveryError,
@@ -23,6 +24,8 @@ from .github import (
     connect,
     repository,
 )
+from .review import MAX_REVIEW_BYTES, parse_review, prepare_reviewed
+from .review import review_template as make_review_template
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 Db = Annotated[Path, typer.Option("--db", envvar="OSS_DB", help="Local SQLite database.")]
@@ -174,29 +177,76 @@ def analyze(ctx: typer.Context, key: str):
 
 
 @app.command()
+def review_template(
+    ctx: typer.Context,
+    key: str,
+    out: Annotated[Path | None, typer.Option(help="Create a new, unapproved review form.")] = None,
+):
+    """Refresh an issue and create a local review form. It does not record approval."""
+    with session(ctx) as conn, connect() as api:
+        template = make_review_template(refresh(api, conn, key))
+        output(json.dumps(template, indent=2), out)
+
+
+def read_review_file(path):
+    nonblocking = getattr(os, "O_NONBLOCK", 0)
+    try:
+        # Platforms without nonblocking opens still reject visibly nonregular files.
+        if not nonblocking and not path.is_file():
+            raise DiscoveryError("Review input must be a readable local file.")
+        fd = os.open(path, os.O_RDONLY | nonblocking | getattr(os, "O_BINARY", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise DiscoveryError("Review input must be a readable local file.")
+            with os.fdopen(fd, "rb", closefd=False) as file:
+                raw = file.read(MAX_REVIEW_BYTES + 1)
+        finally:
+            os.close(fd)
+    except OSError:
+        raise DiscoveryError("Could not read the local review file.") from None
+    if len(raw) > MAX_REVIEW_BYTES:
+        raise DiscoveryError(f"Review file exceeds {MAX_REVIEW_BYTES} bytes.")
+    return raw
+
+
+@app.command()
 def prepare(
     ctx: typer.Context,
     key: str,
-    policy_reviewed: Annotated[
-        bool, typer.Option(help="I verified project rules permit this use.")
-    ] = False,
-    policy_revision: Annotated[
-        str | None, typer.Option(help="Policy revision shown by analyze for manual confirmation.")
-    ] = None,
+    review_file: Annotated[Path | None, typer.Option(help="Completed local review JSON.")] = None,
+    policy_reviewed: Annotated[bool, typer.Option("--policy-reviewed", hidden=True)] = False,
+    policy_revision: Annotated[str | None, typer.Option(hidden=True)] = None,
     availability_reviewed: Annotated[
-        bool, typer.Option(help="I checked ambiguous activity and links.")
+        bool, typer.Option("--availability-reviewed", hidden=True)
     ] = False,
-    availability_revision: Annotated[
-        str | None, typer.Option(help="Activity revision shown by analyze for manual confirmation.")
-    ] = None,
+    availability_revision: Annotated[str | None, typer.Option(hidden=True)] = None,
     out: Annotated[Path | None, typer.Option(help="Create a new UTF-8 JSON file.")] = None,
 ):
-    """Refresh reviewed evidence and create an optional local handoff."""
+    """Refresh evidence and create a local handoff only from a completed review file."""
+    if review_file is None or any(
+        (
+            policy_reviewed,
+            policy_revision is not None,
+            availability_reviewed,
+            availability_revision is not None,
+        )
+    ):
+        typer.echo(
+            "Error: A completed --review-file is required; legacy review flags are not accepted. "
+            "Run `oss review-template KEY --out review.json`, complete it, then use "
+            "`oss prepare KEY --review-file review.json` without the old flags.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    try:
+        raw = read_review_file(review_file)
+        parse_review(raw)
+    except DiscoveryError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from None
     with session(ctx) as conn, connect() as api:
         issue = refresh(api, conn, key)
-        packet = handoff(
-            issue, policy_reviewed, availability_reviewed, policy_revision, availability_revision
-        )
+        packet = prepare_reviewed(issue, raw)
         output(json.dumps(packet, indent=2), out)
 
 

@@ -2,7 +2,7 @@ import json
 import re
 from datetime import datetime
 from hashlib import sha256
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -80,12 +80,35 @@ def problem_signals(body, labels):
     )
 
 
+Association = Literal[
+    "OWNER",
+    "MEMBER",
+    "COLLABORATOR",
+    "CONTRIBUTOR",
+    "FIRST_TIMER",
+    "FIRST_TIME_CONTRIBUTOR",
+    "MANNEQUIN",
+    "NONE",
+    "UNKNOWN",
+]
+
+
+class CommentSource(BaseModel):
+    """Public source metadata for a human reader, not proof of project authority."""
+
+    id: int = Field(gt=0)
+    association: Association = "UNKNOWN"
+    is_bot: bool | None = None
+
+
 class Issue(BaseModel):
     repo: str
     number: int = Field(gt=0)
     title: str
     state: Literal["open", "closed", "unavailable"]
     labels: list[str]
+    github_id: int | None = Field(default=None, gt=0)
+    comment_sources: list[CommentSource] = Field(default_factory=list)
     assignees: list[str]
     comments: int
     last_comment: datetime | None
@@ -172,6 +195,7 @@ def validate_issue(raw, repo, *, number=None, open_only=False):
     repo_url = f"https://api.github.com/repos/{repo}"
     if (
         not is_count(issue_number, 1)
+        or ("id" in raw and not is_count(raw["id"], 1))
         or (number is not None and issue_number != number)
         or not matching_identity(raw, "repository_url", repo_url)
         or not matching_identity(raw, "url", f"{repo_url}/issues/{issue_number}")
@@ -180,6 +204,7 @@ def validate_issue(raw, repo, *, number=None, open_only=False):
         or not isinstance(raw.get("title"), str)
         or (body is not None and not isinstance(body, str))
         or not named_records(raw.get("labels"), "name")
+        or any("id" in label and not is_count(label["id"], 1) for label in raw["labels"])
         or not named_records(raw.get("assignees"), "login")
         or not is_count(raw.get("comments"))
     ):
@@ -200,6 +225,37 @@ def optional_object(record, key, message):
     return value or {}
 
 
+def public_comment_source(event, repo, number, author, message):
+    """Only link comments observed on this public issue, never nested reference payloads."""
+    root = f"https://api.github.com/repos/{repo}/issues"
+    if not matching_identity(event, "issue_url", f"{root}/{number}"):
+        raise DiscoveryError(message)
+    comment_id = event.get("id")
+    if comment_id is None:
+        return None  # May count as activity, but cannot be cited as a specific comment.
+    if (
+        not is_count(comment_id, 1)
+        or not matching_identity(event, "url", f"{root}/comments/{comment_id}")
+        or not matching_identity(
+            event,
+            "html_url",
+            f"https://github.com/{repo}/issues/{number}#issuecomment-{comment_id}",
+        )
+    ):
+        raise DiscoveryError(message)
+    role = event.get("author_association")
+    bot = None
+    if author.get("type") == "Bot" or author.get("login", "").casefold().endswith("[bot]"):
+        bot = True
+    elif author.get("type") == "User" and author.get("login"):
+        bot = False
+    return CommentSource(
+        id=comment_id,
+        association=role if role in get_args(Association) else "UNKNOWN",
+        is_bot=bot,
+    )
+
+
 def observe(api, repo, raw, rules, checked):
     labels = [item["name"] for item in raw["labels"]]
     normalized = {label.casefold() for label in labels}
@@ -208,6 +264,7 @@ def observe(api, repo, raw, rules, checked):
     unresolved = False
     last_comment = None
     observed_comments = 0
+    comment_sources = {}
     revision = sha256()
 
     def note(*values):
@@ -217,11 +274,12 @@ def observe(api, repo, raw, rules, checked):
     note(
         repo,
         raw["number"],
+        raw.get("id"),
         raw["state"],
         raw["updated_at"],
         raw.get("title"),
         raw.get("body"),
-        sorted(normalized),
+        sorted((label["name"], label.get("id", 0)) for label in raw["labels"]),
         sorted(a["login"] for a in raw["assignees"]),
         raw["comments"],
     )
@@ -244,6 +302,12 @@ def observe(api, repo, raw, rules, checked):
             ) or not isinstance(event.get("body"), str):
                 raise DiscoveryError(message)
             actor = actors[0] or actors[1]
+            author = actors[1]  # The timeline actor need not be the original comment author.
+            source_ref = public_comment_source(event, repo, raw["number"], author, message)
+            if source_ref is not None:
+                if source_ref.id in comment_sources:
+                    raise DiscoveryError(message)
+                comment_sources[source_ref.id] = source_ref
             note(
                 "comment",
                 event.get("id"),
@@ -251,9 +315,12 @@ def observe(api, repo, raw, rules, checked):
                 event.get("updated_at"),
                 actor.get("login"),
                 actor.get("type"),
+                author.get("login"),
+                author.get("type"),
+                event.get("author_association"),
                 event.get("body"),
             )
-            claim |= claims_issue(event["body"], actor)
+            claim |= claims_issue(event["body"], author or actor)
         if kind == "connected":
             note("connected", event.get("id"), event.get("created_at"))
             unresolved = True
@@ -313,6 +380,8 @@ def observe(api, repo, raw, rules, checked):
         title=raw["title"],
         state=raw["state"],
         labels=labels,
+        github_id=raw.get("id"),
+        comment_sources=[comment_sources[k] for k in sorted(comment_sources)],
         assignees=[a["login"] for a in raw["assignees"]],
         comments=raw["comments"],
         last_comment=last_comment,

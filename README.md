@@ -21,7 +21,7 @@ uv run --locked --offline python examples/offline_demo.py
 
 The demo uses an invented repository and mocked GitHub responses. One issue has
 a related open PR; a second needs human review of its policy and an ambiguous
-claim. It does not use your credentials, contact GitHub, call a model, or retain
+claim. It exercises the same review-file flow as the real CLI. It does not use your credentials, contact GitHub, call a model, or retain
 its temporary database. Setting up the Python dependencies may need internet
 access; running the demo with those dependencies already installed does not.
 
@@ -51,14 +51,15 @@ honors the configured proxy and does not silently bypass it.
 | `list` | Show fresh open cached issues. `--include-inactive` includes closed, unavailable and stale observations. |
 | `inspect OWNER/REPO#NUMBER` | Show the last cached observation, signals and policy paths without refreshing. |
 | `analyze OWNER/REPO#NUMBER` | Refresh and display an individual issue. |
-| `prepare OWNER/REPO#NUMBER` | Recheck evidence and export a local structured handoff for human-reviewed follow-up. |
+| `review-template OWNER/REPO#NUMBER` | Refresh evidence and create an unfilled local review record. |
+| `prepare OWNER/REPO#NUMBER --review-file PATH` | Recheck current evidence against the completed review file and optionally export a local handoff. |
 | `status` | Show cache size and the time of the most recent observation. |
 | `export` | Export cached observations to JSON or Markdown. |
 
 The database defaults to `.oss/discovery.sqlite3`. Set `OSS_DB` or pass
 `--db PATH` before a subcommand to use a different file.
-`prepare` and `export` write to standard output by default; `--out` creates
-a new UTF-8 file instead of overwriting an existing file. File output is
+`review-template`, `prepare` and `export` write to standard output by default.
+Use `--out` to create a new UTF-8 file instead of overwriting an existing file. File output is
 written and flushed in the destination directory before publishing it with a
 no-replace hard link; supported local filesystems keep the final name complete
 or absent. If hard links are unavailable, use standard output. A forcibly
@@ -84,29 +85,62 @@ durability is not guaranteed.
 
 ## Optional handoff
 
-After `analyze`, open the project rules and discussion yourself. Confirm that
-your **intended use** is allowed, check that the issue is still open for
-contribution, and keep third-party text out of model instructions.
-
-The first release milestone requires human confirmation even for an apparently
-permissive policy. After reviewing the sources, provide `--policy-reviewed`,
-`--policy-revision` from `rules.revision`, and `--availability-revision` from
-`availability_revision` in the fresh `analyze` result. Add
-`--availability-reviewed` only when it says `check discussion` and you have
-reviewed the conflicting evidence.
+Start by reading the issue, discussion and original contribution rules.
+Generate a separate local review file for the issue you intend to work on:
 
 ```sh
-uv run --locked oss prepare 'OWNER/REPO#123' --policy-reviewed --policy-revision POLICY_REVISION --availability-revision ACTIVITY_REVISION --out review-context.json
+uv run --locked oss review-template 'OWNER/REPO#123' --out review.json
 ```
 
-Replace both revision placeholders with the observed values. `prepare`
-refreshes before generating the packet; if the evidence changes, inspect the new
-result instead of reusing an old confirmation. Hard blockers such as a detected
-prohibition or an occupied issue cannot be cleared with a review flag.
+The template is blank by design. Leave its version, issue identity, timestamp
+and both evidence revisions unchanged. A review expires after seven days;
+generate a fresh form rather than editing its timestamp. Complete only the
+review fields:
+
+| Field | What to write |
+| --- | --- |
+| `intent` | Your next step: `local_reproduction_plan` or `local_patch_plan`. |
+| `participation` | Explain the basis for your assessment of participation. For example, cite generally open participation, a genuine invitation, or the rules you checked for restrictions. An invitation is not required unless the project requires one. |
+| `ai_use` | Declare `analysis_only`, `analysis_and_tests` or `analysis_and_code`, and why that scope is permitted. A project may allow one but not another. |
+| `discussion_note` | If the issue says `check discussion`, explain which competing-work evidence you checked and what it means. |
+| `manual_source_note` | Explain what you checked when using a `manual` source or when coverage is limited. |
+| `problem`, `design`, `regression_test` | In your own words: what is wrong, the narrow approach you chose, and how to demonstrate failure before and success after. |
+
+For participation, use `project_open`, `explicit_invitation` or
+`no_restriction_found` only if that describes your checks. Use `unknown` or
+`ineligible` if you cannot proceed. For AI use, `explicitly_allowed` or
+`no_restriction_found` describe a conclusion you reached; `unknown` or
+`not_allowed` cannot produce a handoff. No restriction *found by the tool*
+is not enough to make either declaration.
+
+For each decision, choose a `basis` that describes what you actually verified,
+write a `reason`, and add `sources` from the observation: `issue`,
+`policy:CONTRIBUTING.md` (use the exact observed path), `label:help wanted`
+(use the observed label), or `comment:123` (use the observed comment ID).
+Use `manual` with a note for a project-rule source the tool did not read.
+For an issue-specific invitation you checked manually, cite `manual:invitation`
+separately and describe the invitation in `manual_source_note`; this is a
+self-reported statement, not verified maintainer authority. Both decisions
+need either a project policy source or documented manual evidence. An issue
+comment or label alone is not a policy. Do not copy a
+third-party message, a credential or private data into the form. If you cannot
+justify a decision, leave it unconfirmed and don't generate a handoff.
+
+```sh
+uv run --locked oss prepare 'OWNER/REPO#123' --review-file review.json --out review-context.json
+```
+
+`prepare` reads a regular local UTF-8 JSON file up to 64 KiB, refreshes the
+evidence and compares it with your review file. It
+rejects an empty or outdated review, changed evidence and known hard blockers.
+An affirmative file is a **local operator statement**, not proof of mentor or
+maintainer permission; the tool cannot verify that your answers are truthful.
+Old confirmation flags are not accepted.
 
 The packet is optional and local. It contains controlled issue identifiers,
-signals and revisions, not raw issue text, comments, policy documents or
-credentials. It starts no agent. If you use a separate tool such as Codex,
+signals, revisions, a review digest and controlled decision values. It does not
+include your rationale, design or test notes, or raw issue text, comments,
+policy documents or credentials. It starts no agent. If you use a separate tool such as Codex,
 provide your own reviewed problem statement, follow the project's rules and
 decide explicitly whether to share anything. The full `inspect`, `analyze`
 and `export` output can contain third-party text; read it as data.

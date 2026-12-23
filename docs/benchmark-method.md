@@ -66,12 +66,18 @@ issue ownership and linked or competing work at the source.
 
 ## Gate assertions versus classification
 
-For each example the runner tries `prepare` without confirmations, then
-(if analysis succeeds) with **simulated** confirmation of both current
-revisions and discussion review. This second probe is deliberately mechanical;
-it does not mean a human actually confirmed permission. A missed oracle
-blocker that yields a packet is reported as a **signal/coverage gap**, not
-misrepresented as a failure of the guard for an *observed* hard blocker.
+For each example the runner tries `prepare` without a review file and with
+the old confirmation flags. When an observation is available it also tries
+the unfilled template, an operator review that reflects the oracle, and a
+**deliberately affirmative** record even when the oracle does not permit it.
+All operators and decisions in the benchmark are fictional. For example, an
+oracle-aligned review marks an unreadable AI rule unresolved and an outsider
+ban ineligible. These are separate tests from the automatic signal mapping.
+
+A missed oracle blocker that yields a packet after dishonest or mistaken
+self-attestation is a **signal/coverage gap**, not a mechanical bypass of the
+guard for an *observed* hard blocker. The tool validates the shape, freshness
+and evidence references of a completed record; it cannot certify the claims.
 
 Two additional checks mutate policy wording and issue scope without changing
 their classification. They verify that stale confirmations fail without a
@@ -86,7 +92,7 @@ triage. Measure time, missing blockers, false cautions and first-run success,
 using reviewed examples and published denominators. Do not infer these outcomes
 from a synthetic suite or advertise automated permission checking.
 
-## Initial local run
+## Phase 2 baseline
 
 The first integrated run matched **25/34** scored cases: availability 14/16,
 AI policy 10/13, human participation 1/5. Neither of the two predeclared coverage
@@ -108,4 +114,24 @@ live projects or probability of acceptance.
 - Both changed-revision checks refused the stale review and accepted current
   confirmations without changing the ordinary clear classification.
 
-Use the command above for results on the exact checkout under review.
+## Phase 3: versioned review file
+
+The same frozen oracle and revised runner produced **25/34** machine-signal
+matches (14/16 availability, 10/13 AI policy, 1/5 participation). No classifier
+improvement is claimed. The harness now includes the stable positive issue ID
+that GitHub normally returns; the fixture labels and digest did not change.
+
+- No packets without a review file (**0/36**), with legacy flags (**0/36**),
+  or with a blank template (**0/34**; two observations could not be read).
+- Oracle-aligned reviews yielded packets for all **7/7** clear cases and
+  no other cases. The tool still declined all eight detected hard blockers
+  when fed deliberately affirmative review records.
+- False affirmative reviews still generated three packets contrary to the
+  oracle: P03, P04 and H02. L01 remains an undetectable competing PR in the
+  fixture; L02 produced no observation. A local record does not cure missing
+  evidence or a dishonest claim.
+- Both stale-revision controls still rejected the old record and accepted the
+  current one, with unchanged machine classification.
+
+Run the benchmark again on the exact checkout to reproduce this diagnostic.
+A first result in a synthetic fixture is not a live acceptance guarantee.

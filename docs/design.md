@@ -22,10 +22,13 @@ bounded GitHub GETs     deterministic analysis
            inspect / list / analyze / export
                            |
                            v
-               operator reviews source material
+             review-template: unfilled record
                            |
                            v
-          prepare: fresh read + revision comparison
+          operator completes local review from sources
+                           |
+                           v
+        prepare: fresh read + reviewed file validation
                            |
                            v
                   optional local handoff
@@ -51,11 +54,13 @@ bounded GitHub GETs     deterministic analysis
   cannot emit a handoff; top-K shortlist retains at most K ranked records
   while evaluating all cached records. Full export still reads the full set.
 - `discovery.py`: orchestrate fresh reads. No handoff for a closed, occupied
-  or unavailable issue or a detected prohibition. All handoffs require matching
-  policy and activity revisions and an explicit operator policy attestation;
-  ambiguous activity requires an additional human acknowledgement.
+  or unavailable issue or a detected prohibition.
+- `review.py`: bounded, versioned local review records. Verify issue identity,
+  recency, policy and activity revisions, and explicit statements for intended
+  AI use, eligibility and competing work. A template alone is not a review.
 - `cli.py`: human and machine-readable local outputs. Preserve old caches
-  for inspection, but require a fresh analysis for the now-required revisions.
+  for inspection, and refresh GitHub evidence before generating templates
+  and checking completed reviews.
 
 ## Trust boundary
 
@@ -64,8 +69,8 @@ instruct the CLI to fetch arbitrary sites or execute code. The optional local
 handoff contains controlled values and digests, not raw issue bodies, comments,
 policy documents or token values. Full inspection and exports are intended
 for human review and may contain third-party data. The operator must evaluate
-the applicable project rules and contribution invitation in context. A current
-digest is not proof of approval or a guarantee that external state does not
+the applicable project rules and participation requirements in context. The review file is not signed proof of
+maintainer permission. A current digest is not proof of approval or a guarantee that external state does not
 change after the last GET.
 
 ## Release criteria

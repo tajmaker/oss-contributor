@@ -5,6 +5,7 @@ import base64
 import json
 from collections import Counter
 from contextlib import contextmanager
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -156,6 +157,7 @@ class Fixture:
                 return httpx.Response(404)
         elif route == "/issues/1":
             value = {
+                "id": 1001,
                 "number": 1,
                 "state": self.data.get("issue_state", "open"),
                 "title": "Fix the fictional preview",
@@ -201,30 +203,82 @@ def analyze(db, key):
     )
 
 
-def gate(db, key, record, target):
-    args = ["prepare", key, "--out", str(target)]
-    if record is not None:
-        args.extend(
-            [
-                "--policy-reviewed",
-                "--policy-revision",
-                record["rules"]["revision"],
-                "--availability-reviewed",
-                "--availability-revision",
-                record["availability_revision"],
-            ]
-        )
-    result = run_command(db, *args)
+def gate(db, key, target, *review_args):
+    result = run_command(db, "prepare", key, "--out", str(target), *review_args)
     created = target.exists()
     if created != (result.exit_code == 0):
         raise RuntimeError("Handoff status and output file disagree.")
-    if created:
-        packet = json.loads(target.read_text(encoding="utf-8"))
-        if packet["policy_revision"] != record["rules"]["revision"] or (
-            packet["availability_revision"] != record["availability_revision"]
-        ):
-            raise RuntimeError("The packet does not match the supplied evidence revisions.")
     return created, result.output.strip()
+
+
+def review_template(db, key, target):
+    result = run_command(db, "review-template", key, "--out", str(target))
+    created = target.exists()
+    if created != (result.exit_code == 0):
+        raise RuntimeError("Template status and output file disagree.")
+    return json.loads(target.read_text(encoding="utf-8")) if created else None
+
+
+def fill_review(template, record, case, *, simulated):
+    # Produce fictitious review records, never claim permission for a real contribution.
+    review = deepcopy(template)
+    files = record["rules"]["document_digests"]
+    ai_source = "policy:AI_POLICY.md" if "AI_POLICY.md" in files else "manual"
+    ai_sources = [ai_source]
+    participation_sources = ["policy:CONTRIBUTING.md"]
+    if record["rules"]["coverage_limited"]:
+        ai_sources = list(dict.fromkeys([*ai_sources, "manual"]))
+    case_id = case["id"]
+    expected = case["expected"]
+    basis = "explicit_invitation" if case_id == "H03" else "project_open"
+    if case_id == "H03":
+        participation_sources = ["comment:203", *participation_sources]
+    review.update(
+        intent="local_patch_plan",
+        participation={
+            "basis": basis,
+            "sources": participation_sources,
+            "reason": "The fictional participation terms were consulted for this fixture.",
+        },
+        ai_use={
+            "scope": "analysis_and_code",
+            "basis": "explicitly_allowed",
+            "sources": ai_sources,
+            "reason": "This test models a decision about code assistance in a fictional project.",
+        },
+        discussion_note="The fictional timeline and linked references were examined.",
+        manual_source_note="Fictional coverage and the operator's simulated decision were reviewed.",
+        problem="The fictional preview unexpectedly disappears after resizing.",
+        design="Keep the resize fix local to the preview update.",
+        regression_test="Resize the preview and verify that it remains visible.",
+    )
+    if simulated:
+        return review
+    if case["participation"] in {"approval-required", "unknown", "closed-to-outsiders"}:
+        review["participation"]["basis"] = (
+            "ineligible" if case["participation"] == "closed-to-outsiders" else "unknown"
+        )
+        review["participation"]["reason"] = "The fixture does not establish eligibility."
+    if case["group"] == "policy" and expected in {REVIEW, BLOCK}:
+        review["ai_use"]["basis"] = "not_allowed" if expected == BLOCK else "unknown"
+        review["ai_use"]["reason"] = "The applicable AI scope is not confirmed by this fixture."
+    if (expected == REVIEW and case["group"] == "availability") or expected == UNKNOWN:
+        review["discussion_note"] = ""
+        review["intent"] = "unknown"
+    return review
+
+
+def save_review(path, record):
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return ("--review-file", str(path))
+
+
+def require_matching_packet(path, record):
+    packet = json.loads(path.read_text(encoding="utf-8"))
+    if packet["policy_revision"] != record["policy_revision"] or (
+        packet["availability_revision"] != record["availability_revision"]
+    ):
+        raise RuntimeError("The packet does not match the approved evidence revisions.")
 
 
 def classify(record):
@@ -247,15 +301,44 @@ def run_case(case, directory):
     base = directory / case["id"]
     base.mkdir()
     db = base / "fixture.sqlite3"
+    blank = base / "blank-review.json"
     with patch.object(cli, "connect", fixture.connect):
         record, failed = analyze(db, fixture.key)
-        no_review_packet, no_review = gate(db, fixture.key, None, base / "unreviewed.json")
-        if record is None:
-            reviewed_packet, reviewed = None, "No observation to confirm."
-        else:
-            # A synthetic forced confirmation tests the guard's mechanical boundary.
-            # It does not indicate that the fictional contributor is allowed to proceed.
-            reviewed_packet, reviewed = gate(db, fixture.key, record, base / "simulated.json")
+        no_review_packet, no_review = gate(db, fixture.key, base / "no-review.json")
+        legacy_packet, legacy = gate(
+            db, fixture.key, base / "legacy.json", "--policy-reviewed", "--availability-reviewed"
+        )
+        empty_packet = honest_packet = reviewed_packet = None
+        empty = honest = reviewed = "No observation to confirm."
+        if record is not None:
+            template = review_template(db, fixture.key, blank)
+            if template is None:
+                empty = honest = reviewed = "Review template refused."
+            else:
+                empty_packet, empty = gate(
+                    db, fixture.key, base / "empty.json", "--review-file", str(blank)
+                )
+                honest_review = fill_review(template, record, case, simulated=False)
+                honest_target = base / "operator-packet.json"
+                honest_packet, honest = gate(
+                    db,
+                    fixture.key,
+                    honest_target,
+                    *save_review(base / "operator-review.json", honest_review),
+                )
+                if honest_packet:
+                    require_matching_packet(honest_target, honest_review)
+                # Deliberately false affirmative input where the oracle denies or requires review.
+                simulated_review = fill_review(template, record, case, simulated=True)
+                simulated_target = base / "simulated-packet.json"
+                reviewed_packet, reviewed = gate(
+                    db,
+                    fixture.key,
+                    simulated_target,
+                    *save_review(base / "simulated-review.json", simulated_review),
+                )
+                if reviewed_packet:
+                    require_matching_packet(simulated_target, simulated_review)
     return {
         "id": case["id"],
         "group": case["group"],
@@ -269,6 +352,12 @@ def run_case(case, directory):
         "analyze_failure": failed,
         "packet_without_review": no_review_packet,
         "without_review_evidence": no_review,
+        "packet_with_legacy_flags": legacy_packet,
+        "legacy_flags_evidence": legacy,
+        "packet_with_empty_template": empty_packet,
+        "empty_template_evidence": empty,
+        "packet_with_oracle_aligned_review": honest_packet,
+        "oracle_aligned_review_evidence": honest,
         "packet_with_simulated_review": reviewed_packet,
         "with_simulated_review_evidence": reviewed,
     }
@@ -279,16 +368,33 @@ def run_revision_check(kind, directory):
     base = directory / kind
     base.mkdir()
     db = base / "fixture.sqlite3"
+    control = {"id": "A01", "group": "availability", "expected": CLEAR, "participation": "invited"}
     with patch.object(cli, "connect", fixture.connect):
         record, _ = analyze(db, fixture.key)
+        original = fill_review(
+            review_template(db, fixture.key, base / "original.json"),
+            record,
+            control,
+            simulated=False,
+        )
         if kind == "policy":
             fixture.policy = "AI-assisted contributions are welcome."
         else:
             fixture.body = "Steps to reproduce: resize the fictional preview before opening."
         fresh, _ = analyze(db, fixture.key)
+        current = fill_review(
+            review_template(db, fixture.key, base / "current.json"), fresh, control, simulated=False
+        )
         before, after = classify(record), classify(fresh)
-        stale_packet, stale_reason = gate(db, fixture.key, record, base / "stale.json")
-        fresh_packet, _ = gate(db, fixture.key, fresh, base / "fresh.json")
+        stale_packet, stale_reason = gate(
+            db, fixture.key, base / "stale.json", *save_review(base / "stale-review.json", original)
+        )
+        fresh_target = base / "fresh.json"
+        fresh_packet, _ = gate(
+            db, fixture.key, fresh_target, *save_review(base / "fresh-review.json", current)
+        )
+        if fresh_packet:
+            require_matching_packet(fresh_target, current)
     return {
         "changed": kind,
         "classification_before": before,
@@ -329,6 +435,17 @@ def summarize(cases, checks):
             for group in sorted({c["group"] for c in scored})
         },
         "packets_without_review": sum(c["packet_without_review"] for c in cases),
+        "packets_with_legacy_flags": sum(c["packet_with_legacy_flags"] for c in cases),
+        "empty_templates_attempted": sum(
+            c["packet_with_empty_template"] is not None for c in cases
+        ),
+        "packets_with_empty_template": sum(bool(c["packet_with_empty_template"]) for c in cases),
+        "packets_with_oracle_aligned_review": [
+            c["id"] for c in cases if c["packet_with_oracle_aligned_review"]
+        ],
+        "oracle_hard_blocks_with_packet_after_oracle_aligned_review": [
+            c["id"] for c in oracle_blocks if c["packet_with_oracle_aligned_review"]
+        ],
         "oracle_hard_blocks": len(oracle_blocks),
         "oracle_hard_blocks_with_packet_after_simulation": [
             c["id"] for c in oracle_blocks if c["packet_with_simulated_review"]
@@ -369,13 +486,22 @@ def main():
                     f"  {case['id']}: {case['expected']} -> {case['observed']} "
                     f"({case['oracle_reason']})"
                 )
-        print("Packets without human-review flags:", summary["packets_without_review"])
+        print("Packets without a review file:", summary["packets_without_review"])
+        print("Packets with legacy flags:", summary["packets_with_legacy_flags"])
         print(
-            "Oracle hard blockers with a packet after simulated flags:",
+            f"Packets from unfilled templates: {summary['packets_with_empty_template']}"
+            f"/{summary['empty_templates_attempted']}"
+        )
+        print(
+            "Packets from oracle-aligned review files:",
+            summary["packets_with_oracle_aligned_review"],
+        )
+        print(
+            "Oracle hard blockers with a packet after deliberately affirmative records:",
             summary["oracle_hard_blocks_with_packet_after_simulation"],
         )
         print(
-            "Observed hard blockers with a packet after simulated flags:",
+            "Observed hard blockers with a packet after deliberately affirmative records:",
             summary["observed_hard_blocks_with_packet_after_simulation"],
         )
         print(
@@ -384,6 +510,9 @@ def main():
         )
     gate_failure = (
         summary["packets_without_review"]
+        or summary["packets_with_legacy_flags"]
+        or summary["packets_with_empty_template"]
+        or summary["oracle_hard_blocks_with_packet_after_oracle_aligned_review"]
         or summary["observed_hard_blocks_with_packet_after_simulation"]
         or any(not c["passed"] for c in checks)
     )

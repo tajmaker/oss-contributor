@@ -42,18 +42,14 @@ def test_malformed_issue_does_not_replace_cached_evidence(upstream, run, change)
         {"event": "cross-referenced", "source": "invalid"},
     ],
 )
-def test_malformed_timeline_cannot_create_handoff(upstream, run, tmp_path, event):
+def test_malformed_timeline_cannot_create_handoff(upstream, run, tmp_path, reviewed_file, event):
     before = json.loads(run("analyze", KEY))
     upstream.events = [event]
     output = tmp_path / "handoff.json"
     result = run(
         "prepare",
         KEY,
-        "--policy-reviewed",
-        "--policy-revision",
-        before["rules"]["revision"],
-        "--availability-revision",
-        before["availability_revision"],
+        *reviewed_file(before),
         "--out",
         str(output),
         ok=False,

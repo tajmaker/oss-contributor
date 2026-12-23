@@ -10,11 +10,11 @@ write permission, or volume target.
 - Keep discovery, deterministic analysis, local storage and handoff separate.
   Test the CLI entry point against a local mock. Treat malformed, partial,
   truncated and stale evidence as such; never equate it with permission.
-- Make `prepare` require human review of the exact policy revision for **every**
-  handoff and bind it to the current availability revision, even with no
-  observed conflict. Require explicit availability review for ambiguous
-  ownership or links; refuse if either revision changes on refresh. A refusal
-  emits no handoff packet. Hard blockers are not overridable.
+- Generate a blank local review with `review-template` and require a completed
+  review file at `prepare`. Bind it to fresh policy and activity revisions
+  even when no conflict is observed. Treat intended AI use, participation and
+  competing work as separate human decisions. A refusal emits no packet;
+  confirmation never overrides a known blocker.
 - Add regression coverage for policy and availability changing between analyze
   and prepare, unavailable evidence, data minimization and cache migration.
   Maintain a documented schema/version boundary for people reading handoff JSON.

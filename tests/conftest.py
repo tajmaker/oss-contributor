@@ -1,13 +1,17 @@
 import base64
 import hashlib
+import json
 from contextlib import contextmanager
+from itertools import count
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
 from oss_contributor import cli
+from oss_contributor.analysis import Issue
 from oss_contributor.github import DEFAULT_REQUEST_BUDGET, GitHub
+from oss_contributor.review import review_template
 
 ROOT = "/repos/example/project"
 KEY = "example/project#7"
@@ -17,6 +21,7 @@ DATE = "2026-11-12T09:00:00Z"
 class FixtureAPI:
     def __init__(self):
         self.raw = {
+            "id": 7007,
             "number": 7,
             "state": "open",
             "title": "Example | problem",
@@ -118,3 +123,36 @@ def run(tmp_path):
         return result.output
 
     return invoke
+
+
+@pytest.fixture
+def reviewed_file(tmp_path):
+    sequence = count()
+
+    def write(record, **changes):
+        review = review_template(Issue.model_validate(record))
+        review.update(
+            intent="local_patch_plan",
+            participation={
+                "basis": "no_restriction_found",
+                "sources": ["manual"],
+                "reason": "I checked participation and the scope of the issue.",
+            },
+            ai_use={
+                "scope": "analysis_only",
+                "basis": "explicitly_allowed",
+                "sources": ["manual"],
+                "reason": "I checked the project's rules for this limited assistance.",
+            },
+            manual_source_note="I checked the upstream contribution rules and discussion manually.",
+            discussion_note="I checked the reported claims and linked work.",
+            problem="A valid input gives no result.",
+            design="Use the existing validation path.",
+            regression_test="Compare the valid input against the expected result.",
+        )
+        review.update(changes)
+        path = tmp_path / f"review-{next(sequence)}.json"
+        path.write_text(json.dumps(review), encoding="utf-8")
+        return "--review-file", str(path)
+
+    return write

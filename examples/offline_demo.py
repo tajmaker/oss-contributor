@@ -88,6 +88,7 @@ def mock_github(request: httpx.Request) -> httpx.Response:
         }
     for number, (title, comment_count) in ISSUES.items():
         routes[f"{ROOT}/issues/{number}"] = {
+            "id": 1000 + number,
             "number": number,
             "title": title,
             "state": "open",
@@ -137,9 +138,21 @@ def main() -> None:
             if record["availability"] != status:
                 raise RuntimeError(f"Unexpected availability: {record['availability']}")
 
-            # Simulate an operator confirming *only* the policy of this fictional project.
-            # No real review or authorization is asserted, and no packet is written.
-            packet = Path(directory) / f"{number}.json"
+            template_path = Path(directory) / f"{number}-review.json"
+            template = runner.invoke(
+                cli.app,
+                ["--db", db, "review-template", key, "--out", str(template_path)],
+            )
+            if template.exit_code != 0:
+                raise RuntimeError(template.output) from template.exception
+            form = json.loads(template_path.read_text(encoding="utf-8"))
+            if form["participation"]["basis"] != "unknown" or form["ai_use"]["basis"] != "unknown":
+                raise RuntimeError(
+                    "The review template must not preapprove participation or AI use."
+                )
+
+            # Leave the form blank. Nothing in the tool determines or supplies operator consent.
+            packet = Path(directory) / f"{number}-packet.json"
             prepared = runner.invoke(
                 cli.app,
                 [
@@ -147,20 +160,17 @@ def main() -> None:
                     db,
                     "prepare",
                     key,
-                    "--policy-reviewed",
-                    "--policy-revision",
-                    record["rules"]["revision"],
-                    "--availability-revision",
-                    record["availability_revision"],
+                    "--review-file",
+                    str(template_path),
                     "--out",
                     str(packet),
                 ],
             )
-            expected = "occupied" if number == 7 else "--availability-reviewed"
-            if prepared.exit_code != 1 or expected not in prepared.output or packet.exists():
-                raise RuntimeError("The expected handoff refusal did not happen.")
+            if prepared.exit_code != 1 or packet.exists():
+                raise RuntimeError("An unfilled review must not generate any packet.")
             print(f"{key}: {status} ({reason})")
             print(f"  Policy source: {', '.join(record['rules']['files'])}")
+            print("  Template generated: AI use and participation require human decisions.")
             print(f"  Handoff not created: {prepared.output.strip()}")
 
 

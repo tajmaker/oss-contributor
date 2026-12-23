@@ -40,11 +40,15 @@ write permission, or volume target.
   endpoint for this exact name returned HTTP 404 on 2026-12-23; this is not
   a reservation or confirmation that PyPI will accept the name.
 
-## 3. Validate with users, then share
+## 3. Validate in real workflows and share a technical preview
 
-- Ask 5–10 opt-in testers who contribute to projects they use to run the quick
-  start and one manual triage. Collect feedback, not stars. Default to no
-  telemetry; testers can share redacted observations voluntarily.
+- Use the CLI on new or changed issues in projects the operator already uses.
+  Compare its output with the original rules, discussion, and direct GitHub
+  inspection; record reproducible disagreements and fix demonstrated defects.
+  An AI-assisted audit is not an independent human-user study.
+- Invite independent opt-in testers when available. Their feedback is voluntary,
+  not a prerequisite for a technical preview. Collect feedback, not stars.
+  Default to no telemetry; testers can share redacted observations voluntarily.
 - Try the workflow against 30–50 hand-labelled, public or synthetic snapshots:
   blocked, needs review, and no observed blocker. Compare with manual inspection
   and [GitHub CLI issue listing](https://cli.github.com/manual/gh_issue_list).
@@ -52,13 +56,15 @@ write permission, or volume target.
   pre-work comparison where feasible. [pr-preflight](https://pypi.org/project/pr-preflight/)
   checks contribution rules and branch work closer to submission. These are
   related tools, not claims about unique features or superior accuracy.
-- Track first-run success (e.g. at least 4 of the first 5 testers reach a
-  verdict), median time to a justified decision, missed blockers and friction
-  from false flags. For safety fixtures, require **zero** handoffs that bypass
-  reviewed revisions or hard blockers. Report sample sizes, failure examples
-  and limitations; do not present this sample as a guarantee. Track avoided
-  duplicate work and repeat voluntary use. Stars are secondary.
-- After that, publish a short demo and a technical note about a useful refusal
+- Measure first-run success, time to a justified decision, missed blockers and
+  friction from false flags only when genuinely observed. For safety fixtures,
+  require **zero** handoffs that bypass reviewed revisions or observed hard
+  blockers. Report sample sizes, failure examples and limitations; do not
+  infer production-grade accuracy or time savings without supporting evidence.
+  Track avoided duplicate work and repeat voluntary use. Stars are secondary.
+- When the reviewed source, installation checks, limitations and feedback
+  path are ready, share a clearly labeled technical preview, then publish
+  a short demo and a technical note about a useful refusal
   and a real limitation. On our own GitHub repository, add a clear description,
   relevant topics, social preview, support route and two or three scoped
   contributor issues. Share in relevant communities only where welcome,

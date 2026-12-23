@@ -8,16 +8,30 @@ in SQLite.
 **No GitHub writes, code generation, model calls, or automatic PRs.** A missing
 signal is not permission; check the original sources and decide how to proceed.
 
+**Technical preview, not production-grade policy verification.** The current
+candidate has been tested on Linux and Windows with Python 3.12 and 3.13.
+The [offline benchmark](docs/benchmark-method.md) documents missed blockers
+and limitations; it is not a real-world accuracy estimate. No independent
+human-user study has been completed. Report ordinary bugs with redacted
+reproduction steps in [GitHub Issues](https://github.com/tajmaker/oss-contributor/issues).
+
 ## Start here
 
-From a source checkout with [uv](https://docs.astral.sh/uv/getting-started/installation/)
-and Python 3.12 or newer:
+For the preview candidate, use [uv](https://docs.astral.sh/uv/getting-started/installation/)
+and Python 3.12 or 3.13:
 
 ```sh
+git clone --branch review/production-readiness https://github.com/tajmaker/oss-contributor.git
+cd oss-contributor
+git rev-parse HEAD
 uv sync --locked
 uv run --locked oss --help
 uv run --locked --offline python examples/offline_demo.py
 ```
+
+The review branch can change; record its commit SHA for repeatable runs and
+bug reports. For an archived release or review, check out its exact documented
+commit before syncing. This is a source checkout, not a PyPI release.
 
 The demo uses an invented repository and mocked GitHub responses. One issue has
 a related open PR; a second needs human review of its policy and an ambiguous

@@ -134,10 +134,22 @@ def test_review_template_and_packet_do_not_replace_existing_output(
 ):
     path = tmp_path / "exists.json"
     path.write_text("original", encoding="utf-8")
-    run("review-template", KEY, "--out", str(path), ok=False)
-    record = json.loads(run("inspect", KEY))
-    run("prepare", KEY, *reviewed_file(record), "--out", str(path), ok=False)
+    result = run("review-template", KEY, "--out", str(path), ok=False)
+    assert "Output path already exists" in result
     assert path.read_text(encoding="utf-8") == "original"
+    assert not upstream.requests
+    assert "Issue is not cached" in run("inspect", KEY, ok=False)
+
+    # Seed the review with a successful refresh, not the blocked template.
+    record = json.loads(run("analyze", KEY))
+    before = run("inspect", KEY)
+    flags = reviewed_file(record)
+    upstream.requests.clear()
+    result = run("prepare", KEY, *flags, "--out", str(path), ok=False)
+    assert "Output path already exists" in result
+    assert path.read_text(encoding="utf-8") == "original"
+    assert not upstream.requests
+    assert run("inspect", KEY) == before
 
 
 def test_review_template_can_return_unapproved_json_on_stdout(upstream, run):

@@ -1,7 +1,7 @@
 # What we learned from using the CLI
 
 These are selected internal, AI-assisted observations of actual public GitHub
-issues on 2026-12-23. They are not a representative sample, a human-user
+issues on 2026-12-23 and 2026-12-24. They are not a representative sample, a human-user
 study, or an accuracy estimate. GitHub state changes; recheck it before acting.
 
 ## Avoid duplicating a browser bug fix
@@ -41,11 +41,40 @@ AI review ran 16 targeted tests and 12 additional URL probes; the published
 passed all four jobs. No external issue, PR or comment was created for this
 tooling fix.
 
+## Discussion cues missed by older snapshots
+
+On 2026-12-24 we checked further public issues and compared the CLI's observations
+before and after narrow changes. The commits below are exact development
+snapshots, not all part of the older corrected preview.
+
+| Observed issue | Before | After |
+| --- | --- | --- |
+| [HTTPX #3986](https://github.com/encode/httpx/issues/3986), an author offered to open a PR in the issue body | `a2f4a18aed9cf8dda3f9db397221c6e4d2216193`: `no conflict found` | [`0ed4da64cbdc4e6148a99c2b2efe6d2da6643c6a`](https://github.com/tajmaker/oss-contributor/commit/0ed4da64cbdc4e6148a99c2b2efe6d2da6643c6a): `check discussion`, issue-author offer |
+| [TanStack Table #6734](https://github.com/TanStack/table/issues/6734) and [#6735](https://github.com/TanStack/table/issues/6735), an explicit prospective work statement in a comment | `0ed4da64cbdc4e6148a99c2b2efe6d2da6643c6a`: `no conflict found` | [`e0d46ce177c189915117b36910bb308d32fc6b49`](https://github.com/tajmaker/oss-contributor/commit/e0d46ce177c189915117b36910bb308d32fc6b49): `check discussion`, comment work intent |
+| [Starlette #3844](https://github.com/Kludex/starlette/issues/3844) and [Requests #7662](https://github.com/psf/requests/issues/7662), explicit tree links in issue/comment prose | `e0d46ce177c189915117b36910bb308d32fc6b49`: `no conflict found` | [`b0df9518575f9e7dc5e487c31324ad52709ebe52`](https://github.com/tajmaker/oss-contributor/commit/b0df9518575f9e7dc5e487c31324ad52709ebe52): `check discussion`, issue/comment author tree link respectively |
+
+These were live read-only CLI observations, not generated examples. For example,
+to refresh the last two from a checkout containing the new cues:
+
+```sh
+uv run --locked oss analyze 'Kludex/starlette#3844'
+uv run --locked oss analyze 'psf/requests#7662'
+```
+
+An observed tree/ref URL may point to a reproducer, a tag or a commit instead
+of a competing patch. We do not fetch or verify its target. These additional
+cues trigger discussion review rather than an occupied status or a policy
+decision. No absence of a cue implies authorization. The
+[CLI checks for the last code snapshot](https://github.com/tajmaker/oss-contributor/actions/runs/51602619523)
+passed all four Linux/Windows Python 3.12/3.13 jobs (472 tests on Linux and
+470 plus two skips on Windows); passing tests do not measure real-world
+recall.
+
 ## What the tool still cannot prove
 
 Not all competing PRs appear in issue timelines, and policy language is not
 always recognized. The [synthetic benchmark](benchmark-method.md) documents
-two missed hard blockers and cases requiring manual review. A missing signal
+historical missed hard blockers and cases requiring manual review. A missing signal
 is not permission. Compare CLI results with original project rules and linked
 work. The optional local handoff does not authorize a submission.
 

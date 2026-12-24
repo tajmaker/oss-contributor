@@ -43,6 +43,18 @@
   repository. Other unread or unobserved policy sources remain limitations.
   Generate new review templates; prior ones are invalid.
 
+- Detect a narrow explicit issue-author PR offer and a separate prospective
+  work statement in a comment from a non-bot account. Both are advisory
+  `check discussion` cues; neither establishes assignment or permission.
+  Newly detected evidence invalidates earlier review worksheets.
+- Record independent issue and comment author tree-link cues for a bare
+  same-name GitHub repository `/tree/` URL whose owner path matches the
+  posting account's login.
+  These are advisory only: the tool does not verify a fork, patch, ownership
+  or assignment, and does not fetch or retain the URL. Compare links, complex
+  Markdown and ambiguous HTML-like content may be missed. Newly detected
+  evidence invalidates earlier review worksheets.
+
 - Local file output no longer exposes a partial destination on write failure.
   Publication uses an atomic no-replace hard link on supported filesystems;
   unsupported filesystems fail safely and stdout is unchanged.
@@ -58,8 +70,9 @@
 
 - Offline synthetic demo of an occupied issue and an ambiguous claim, driving
   the real CLI without credentials, live API calls or a model.
-- Proposed read-only Linux and Windows CI for lint, tests and fresh distribution
-  smoke checks. No publication or PyPI workflow.
+- Read-only Linux and Windows CI with Python 3.12 and 3.13 for lint, formatting,
+  tests, distribution builds and installed-wheel smoke checks. The sdist is
+  built but not independently installed. No publication or PyPI workflow.
 - Independently specified 36-case offline benchmark with a frozen oracle,
   explicit limitations and reported mismatches.
 - Contributor and security guidance, release criteria, and a plan for measuring

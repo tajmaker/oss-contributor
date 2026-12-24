@@ -8,18 +8,26 @@ in SQLite.
 **No GitHub writes, code generation, model calls, or automatic PRs.** A missing
 signal is not permission; check the original sources and decide how to proceed.
 
-**[Technical preview](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-24),
-not production-grade policy verification.** The released snapshot has been
-tested on Linux and Windows with Python 3.12 and 3.13.
-The [offline benchmark](docs/benchmark-method.md) documents missed blockers
-and limitations; it is not a real-world accuracy estimate. No independent
-human-user study has been completed. Report ordinary bugs with redacted
+**Source-only technical preview, not production-grade policy verification.**
+This README describes the launch-preview feature set. The previously published
+[corrected preview](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-24)
+(`a2f4a18aed9cf8dda3f9db397221c6e4d2216193`) predates the new author-offer,
+comment-work-intent and author tree-link cues. It passed CI on Linux and Windows
+with Python 3.12 and 3.13. For the launch snapshot, use the exact tag and commit
+in the release notes linked below; if those notes are not available yet, that
+snapshot has not been released.
+The [offline benchmark](docs/benchmark-method.md) records historical synthetic
+results, missed blockers and limitations; it is not a real-world accuracy
+estimate. No independent human-user study has been completed, and macOS has
+not been validated. Report ordinary bugs with redacted
 reproduction steps in [GitHub Issues](https://github.com/tajmaker/oss-contributor/issues).
 
 **Update required for the [original preview](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-23).**
 It could accept a stale review after a selected Git-symlinked contribution guide
-was retargeted or its target content changed. Use the corrected preview below.
-Policy evaluator v4 invalidates previous review files: generate a fresh
+was retargeted or its target content changed. Use the corrected preview linked
+above or a verified later preview. Policy evaluator v4 invalidates earlier
+policy review files; the new availability cues can also invalidate earlier
+worksheets. Generate a fresh
 `review-template` and review the original sources again before `prepare`.
 Do not reuse old templates or handoff packets as evidence of current policy.
 
@@ -43,18 +51,21 @@ public GitHub and an observed limitation.
 ## Start here
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
-Python 3.12 or 3.13. Check out the published technical preview:
+Python 3.12 or 3.13. First open the
+[launch preview release notes](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-24-launch)
+and confirm that the prerelease is available and specifies an exact commit SHA.
+If it is not yet available, wait or use the older corrected preview and its
+own documentation instead. For the launch snapshot:
 
 ```sh
-git clone --branch preview-2026-12-24 --single-branch https://github.com/tajmaker/oss-contributor.git
+git clone --branch preview-2026-12-24-launch --single-branch https://github.com/tajmaker/oss-contributor.git
 cd oss-contributor
 git rev-parse HEAD
 ```
 
-Compare the printed SHA with the full, exact commit SHA in the
-[corrected preview release notes](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-24).
-A detached HEAD is expected when checking out a tag. If the SHA differs, stop
-before installing. This is a source checkout, not a PyPI release.
+Compare the printed SHA with the full, exact commit SHA in the launch release
+notes. A detached HEAD is expected when checking out a tag. If the SHA differs,
+stop before installing. This is a source checkout, not a PyPI release.
 
 ```sh
 uv sync --locked --python 3.12
@@ -64,6 +75,7 @@ uv run --locked --offline python examples/offline_demo.py
 
 Use `--python 3.13` instead if preferred. Dependency setup may need internet
 access; running the demo with the dependencies already installed does not.
+The setup and demo commands are not a guarantee of first-run duration.
 
 To look at a project you know, replace the example identifiers with your own:
 

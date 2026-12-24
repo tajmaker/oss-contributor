@@ -1,0 +1,53 @@
+name: Bug report or feedback
+description: Report a problem, misleading evidence, or a first-run difficulty.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying OSS Contributor! Please check the existing issues first.
+
+        This is a **public** report. Do not include credentials, tokens, private
+        repository content, personal information, full local databases or
+        unredacted reports. For vulnerabilities, follow the
+        [security policy](https://github.com/tajmaker/oss-contributor/security/policy)
+        instead of sharing details here.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: |
+        Describe what you expected and what happened instead. If a triage signal
+        was misleading, explain why and link to the relevant public issue or
+        contribution rules if safe to share. Suggestions are welcome too.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Share the smallest sequence of commands or actions that reproduces the problem, with sensitive details removed.
+      placeholder: Include any installation step that failed.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Preview version
+      description: Include the release tag and exact commit SHA from git rev-parse HEAD, if available.
+    validations:
+      required: false
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Python and uv versions, and proxy type if relevant (no proxy URLs or credentials).
+      placeholder: Example - Windows 11, Python 3.12, uv 0.x, no proxy
+    validations:
+      required: false
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant redacted output
+      description: If useful, paste only the smallest relevant error or output excerpt. Never include real secrets, personal information, or unredacted logs.
+    validations:
+      required: false

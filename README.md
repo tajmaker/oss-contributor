@@ -183,6 +183,9 @@ uv run --locked oss review-template 'OWNER/REPO#123' --out .oss/review.json
 The template and packet paths below use this checkout's Git-ignored `.oss/`
 directory; with a custom database elsewhere, create the output directory first.
 If a file already exists, choose a fresh filename rather than overwriting it.
+An existing destination or missing output directory is detected before refreshing
+GitHub evidence; a final no-replace check still protects against another writer
+creating the file.
 The template is blank by design. Leave its version, issue identity, timestamp
 and both evidence revisions unchanged. A review expires after seven days;
 generate a fresh form rather than editing its timestamp. Complete only the

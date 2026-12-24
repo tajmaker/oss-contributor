@@ -64,6 +64,23 @@ def report(issue):
     }
 
 
+def preflight_output(path):
+    """Fail early on unusable destinations; output still guards publication races."""
+    if path is None:
+        return
+    try:
+        path.lstat()  # Also detects a dangling symlink without following it.
+    except (FileNotFoundError, NotADirectoryError):
+        if not path.parent.is_dir():
+            raise DiscoveryError(
+                f"Output parent must be an existing directory: {path.parent}."
+            ) from None
+    else:
+        raise DiscoveryError(
+            f"Output path already exists: {path}. Choose a fresh --out path or write to stdout."
+        )
+
+
 def output(value, path):
     if path is None:
         typer.echo(value)
@@ -226,9 +243,11 @@ def review_template(
     out: Annotated[Path | None, typer.Option(help="Create a new, unapproved review form.")] = None,
 ):
     """Refresh an issue and create a local review form. It does not record approval."""
-    with session(ctx) as conn, connect() as api:
-        template = make_review_template(refresh(api, conn, key))
-        output(json.dumps(template, indent=2), out)
+    with session(ctx) as conn:
+        preflight_output(out)
+        with connect() as api:
+            template = make_review_template(refresh(api, conn, key))
+            output(json.dumps(template, indent=2), out)
 
 
 def read_review_file(path):
@@ -287,10 +306,12 @@ def prepare(
     except DiscoveryError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from None
-    with session(ctx) as conn, connect() as api:
-        issue = refresh(api, conn, key)
-        packet = prepare_reviewed(issue, raw)
-        output(json.dumps(packet, indent=2), out)
+    with session(ctx) as conn:
+        preflight_output(out)
+        with connect() as api:
+            issue = refresh(api, conn, key)
+            packet = prepare_reviewed(issue, raw)
+            output(json.dumps(packet, indent=2), out)
 
 
 @app.command()
@@ -313,6 +334,7 @@ def export(
 ):
     """Export the cached ranking as JSON or Markdown."""
     with session(ctx) as conn:
+        preflight_output(out)
         records = storage.ranked(conn, include_inactive=True)
         if format == Format.json:
             value = json.dumps([report(i) for i in records], indent=2)

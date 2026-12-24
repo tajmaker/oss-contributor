@@ -98,18 +98,20 @@ def _mask_raw_offer_text(body):
     return "".join(parts)
 
 
-def issue_author_offers_pr(body, author):
-    """Notice a narrow issue-body offer from a non-bot account, not an assignment."""
+def _non_bot_user(author):
     if not isinstance(author, dict) or author.get("type") != "User":
         return False
     login = author.get("login")
-    if not isinstance(login, str) or not login.strip() or login.casefold().endswith("[bot]"):
-        return False
+    return isinstance(login, str) and bool(login.strip()) and not login.casefold().endswith("[bot]")
+
+
+def _visible_paragraph_starts(body, *, standalone=False):
     # Remove hidden text and raw code/quotations without manufacturing a new line.
     body = _mask_raw_offer_text(body)
     fence = None
     paragraph_start = True
-    for line in body.splitlines():
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
         if fence:
             closing = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", line)
             if closing and closing[1].startswith(fence):
@@ -125,14 +127,38 @@ def issue_author_offers_pr(body, author):
             continue
         # Only an unindented paragraph's first line. This also excludes Markdown
         # list/quote continuations, indented examples, and checkbox templates.
-        if (
-            paragraph_start
-            and ISSUE_AUTHOR_PR_OFFER.match(line)
-            and not ISSUE_OFFER_AMBIGUOUS.search(line)
+        if paragraph_start and (
+            not standalone or index + 1 == len(lines) or not lines[index + 1].strip()
         ):
-            return True
+            yield line
         paragraph_start = False
-    return False
+
+
+def issue_author_offers_pr(body, author):
+    """Notice a narrow issue-body offer from a non-bot account, not an assignment."""
+    return _non_bot_user(author) and any(
+        ISSUE_AUTHOR_PR_OFFER.match(line) and not ISSUE_OFFER_AMBIGUOUS.search(line)
+        for line in _visible_paragraph_starts(body)
+    )
+
+
+COMMENT_WORK_INTENT = re.compile(
+    r"i(?:['’]d| would) like to (?:work on|take|fix) "
+    r"(?:this(?: (?:one|issue|bug))?|it)\.?[ \t]*",
+    re.I,
+)
+
+
+def comment_offers_work(body, author):
+    """Notice a standalone prospective work statement, not an assignment.
+
+    Keep the new signal narrower than the legacy claim matcher; do not infer
+    intent from quoted text, a question or a statement with qualifiers.
+    """
+    return _non_bot_user(author) and any(
+        COMMENT_WORK_INTENT.fullmatch(line)
+        for line in _visible_paragraph_starts(body, standalone=True)
+    )
 
 
 class Scores(BaseModel):
@@ -280,6 +306,7 @@ class Issue(BaseModel):
     last_comment: datetime | None
     claim_signal: bool
     issue_author_pr_offer: bool = False  # Older observations have no such evidence.
+    comment_work_intent: bool = False
     linked_pulls: list[Pull]
     unresolved_link: bool
     timeline_incomplete: bool = False
@@ -429,6 +456,7 @@ def observe(api, repo, raw, rules, checked):
     pulls = {}
     author_offer = issue_author_offers_pr(raw.get("body") or "", raw.get("user"))
     claim = bool(normalized & CLAIM_LABELS) or author_offer
+    comment_intent = False
     unresolved = False
     last_comment = None
     observed_comments = 0
@@ -491,7 +519,13 @@ def observe(api, repo, raw, rules, checked):
                 event.get("author_association"),
                 event.get("body"),
             )
-            claim |= claims_issue(event["body"], author or actor)
+            legacy_claim = claims_issue(event["body"], author or actor)
+            claim |= legacy_claim
+            if not legacy_claim and comment_offers_work(event["body"], author):
+                comment_intent = claim = True
+                # Same comment text now yields additional evidence: old reviews
+                # must not survive the classification change.
+                note("comment-explicit-work-intent-v1", event.get("id"))
         if kind == "connected":
             note("connected", event.get("id"), event.get("created_at"))
             unresolved = True
@@ -558,6 +592,7 @@ def observe(api, repo, raw, rules, checked):
         last_comment=last_comment,
         claim_signal=claim,
         issue_author_pr_offer=author_offer,
+        comment_work_intent=comment_intent,
         linked_pulls=sorted(pulls.values(), key=lambda p: p.number),
         unresolved_link=unresolved,
         timeline_incomplete=timeline_incomplete,

@@ -117,7 +117,13 @@ durability is not guaranteed.
   English heuristic for a non-bot GitHub account) is also a `check discussion`
   cue, reported as `issue_author_pr_offer` in `analyze`. Obvious questions,
   yes/no prompts and some same-line retractions are excluded. An offer is not an
-  assignment or proof of competing work. A competing PR that never appeared in
+  assignment or proof of competing work. A distinct `comment_work_intent`
+  signal covers a narrow English subset of explicit first-person prospective
+  work statements in visible comment paragraphs (e.g. "I'd like to work on
+  this one."). It requires non-bot comment author metadata, does not identify
+  a verified human, and is also only a `check discussion` cue. Other wordings,
+  later retractions and complex Markdown may still need manual interpretation.
+  A competing PR that never appeared in
   the timeline can be missed. Check GitHub directly before starting.
 - **Policy:** selected files on the default branch and a bounded set of linked
   public GitHub documents. AI, test, CLA and DCO signals are heuristics, not

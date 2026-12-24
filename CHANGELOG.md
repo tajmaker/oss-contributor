@@ -58,6 +58,8 @@
 - Local file output no longer exposes a partial destination on write failure.
   Publication uses an atomic no-replace hard link on supported filesystems;
   unsupported filesystems fail safely and stdout is unchanged.
+- Reject an existing `--out` path or missing output directory before fetching
+  GitHub evidence for a review or handoff; retain the no-replace race guard.
 
 - Validate GitHub repository and issue response identity and consumed
   evidence before saving; malformed observations preserve the previous cache.

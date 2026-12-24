@@ -123,6 +123,19 @@ durability is not guaranteed.
   this one."). It requires non-bot comment author metadata, does not identify
   a verified human, and is also only a `check discussion` cue. Other wordings,
   later retractions and complex Markdown may still need manual interpretation.
+  The separate Boolean fields `issue_author_branch_reference` and
+  `comment_author_branch_reference` indicate a visible HTTPS GitHub tree/ref
+  URL with the posting non-bot account's login and the same repository name,
+  but a different repository owner. This signals `check discussion` only: the
+  link may be a reproduction, a tag or a commit rather than a branch. The tool
+  does not verify a fork relationship, ownership, a patch, or assignment and
+  neither fetches nor stores the URL. Only bare whitespace-delimited URLs on
+  unindented prose paragraph starts are supported; complex Markdown, raw HTML,
+  encoded paths, compare links and bodies over the 65,536-character limit
+  need manual checking. Unrecognized HTML-like markers stop the scan at their
+  line, including code that resembles HTML. Earlier complete lines remain
+  eligible. Existing cached observations lack these fields until
+  refreshed; newly detected cues invalidate earlier review worksheets.
   A competing PR that never appeared in
   the timeline can be missed. Check GitHub directly before starting.
 - **Policy:** selected files on the default branch and a bounded set of linked

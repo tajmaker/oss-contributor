@@ -161,6 +161,55 @@ def comment_offers_work(body, author):
     )
 
 
+_AUTHOR_TREE_URL = re.compile(
+    r"(?i:https://github\.com)/([a-zA-Z0-9-]+)/([a-zA-Z0-9_.-]+)/tree/"
+    r"([a-zA-Z0-9_-][a-zA-Z0-9._/-]*)",
+    re.ASCII,
+)
+
+
+def author_references_tree(body, author, repo):
+    """Notice a visible URL matching the posting account, not a verified fork.
+
+    Deliberately support only bare whitespace-delimited URLs on the first line
+    of an unindented prose paragraph. Never follow or retain the URL.
+    """
+    if not _non_bot_user(author) or len(body) > 65536:
+        return False
+    owner, name = repo.casefold().split("/", 1)
+    login = author["login"].casefold()
+    if owner == login:
+        return False
+    # Unknown HTML structure may hide arbitrary text starting on that line.
+    # Consider only preceding complete lines, so later unrelated markup cannot
+    # suppress an already-visible cue.
+    visible = _mask_raw_offer_text(body)
+    lines = visible.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if re.search(r"<[!/a-zA-Z]", line):
+            visible = "".join(lines[:index])
+            break
+    for line in _visible_paragraph_starts(visible):
+        if not line or not line[0].isalnum() or any(c in line for c in "`[]<>"):
+            continue
+        for token in line.split():
+            match = _AUTHOR_TREE_URL.fullmatch(token)
+            if not match:
+                continue
+            account, repository, ref = match.groups()
+            if account.casefold() != login or repository.casefold() != name:
+                continue
+            # Ref and optional subpath are opaque; reject ambiguous or malformed
+            # components instead of interpreting or normalizing their meaning.
+            if ".." in ref or any(
+                not part or part.startswith(".") or part.endswith((".", ".lock"))
+                for part in ref.split("/")
+            ):
+                continue
+            return True
+    return False
+
+
 class Scores(BaseModel):
     approachability: int = Field(ge=0, le=25)
     reproducibility: int = Field(ge=0, le=25)
@@ -307,6 +356,8 @@ class Issue(BaseModel):
     claim_signal: bool
     issue_author_pr_offer: bool = False  # Older observations have no such evidence.
     comment_work_intent: bool = False
+    issue_author_branch_reference: bool = False
+    comment_author_branch_reference: bool = False
     linked_pulls: list[Pull]
     unresolved_link: bool
     timeline_incomplete: bool = False
@@ -329,6 +380,8 @@ class Issue(BaseModel):
             return "occupied"
         if (
             self.claim_signal
+            or self.issue_author_branch_reference
+            or self.comment_author_branch_reference
             or self.unresolved_link
             or self.timeline_incomplete
             or any(p.state == "unknown" for p in self.linked_pulls)
@@ -457,6 +510,8 @@ def observe(api, repo, raw, rules, checked):
     author_offer = issue_author_offers_pr(raw.get("body") or "", raw.get("user"))
     claim = bool(normalized & CLAIM_LABELS) or author_offer
     comment_intent = False
+    author_branch = author_references_tree(raw.get("body") or "", raw.get("user"), repo)
+    comment_branch = False
     unresolved = False
     last_comment = None
     observed_comments = 0
@@ -482,6 +537,8 @@ def observe(api, repo, raw, rules, checked):
     if author_offer:
         # Newly detected evidence invalidates old worksheets for affected issues.
         note("issue-author-pr-offer", True)
+    if author_branch:
+        note("issue-author-tree-reference-v1", raw["user"]["login"], raw["user"]["type"])
     message = f"Invalid GitHub timeline evidence for {repo}#{raw['number']}."
     for event in api.pages(f"/repos/{repo}/issues/{raw['number']}/timeline"):
         kind = event.get("event")
@@ -526,6 +583,9 @@ def observe(api, repo, raw, rules, checked):
                 # Same comment text now yields additional evidence: old reviews
                 # must not survive the classification change.
                 note("comment-explicit-work-intent-v1", event.get("id"))
+            if author_references_tree(event["body"], author, repo):
+                comment_branch = True
+                note("comment-author-tree-reference-v1", event.get("id"))
         if kind == "connected":
             note("connected", event.get("id"), event.get("created_at"))
             unresolved = True
@@ -593,6 +653,8 @@ def observe(api, repo, raw, rules, checked):
         claim_signal=claim,
         issue_author_pr_offer=author_offer,
         comment_work_intent=comment_intent,
+        issue_author_branch_reference=author_branch,
+        comment_author_branch_reference=comment_branch,
         linked_pulls=sorted(pulls.values(), key=lambda p: p.number),
         unresolved_link=unresolved,
         timeline_incomplete=timeline_incomplete,

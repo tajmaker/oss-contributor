@@ -53,6 +53,14 @@ def main() -> None:
         for name in ("PYTHONPATH", "GITHUB_TOKEN", "GH_TOKEN"):
             env.pop(name, None)
         subprocess.run([oss, "--help"], cwd=work, env=env, check=True)
+        # `uvx oss-contributor` needs a command with the package's own name.
+        subprocess.run(
+            ["uvx", "--python", sys.executable, "--from", wheels[0], "oss-contributor", "--help"],
+            cwd=work,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
         result = subprocess.run(
             [oss, "--db", work / "smoke.db", "status"],
             cwd=work,
@@ -66,7 +74,7 @@ def main() -> None:
         subprocess.run(
             [python, project / "examples/offline_demo.py"], cwd=work, env=env, check=True
         )
-        print("Built wheel and sdist; installed CLI help, status and offline demo passed.")
+        print("Built wheel and sdist; uvx, installed CLI help, status and offline demo passed.")
 
 
 if __name__ == "__main__":

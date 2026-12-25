@@ -34,11 +34,8 @@ write permission, or volume target.
 - Keep ordinary test CI read-only, with no publisher credentials. Stage a
   versioned prerelease after review with changelog, exact source revision, known
   limitations and reproducible checks. Promote the intended stable branch only
-  after verifying its content. PyPI is a later decision; verify package-name
-  availability and use reviewed [Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
-  if accepted. Source installation remains an option. The public PyPI JSON
-  endpoint for this exact name returned HTTP 404 on 2026-12-23; this is not
-  a reservation or confirmation that PyPI will accept the name.
+  after verifying its content. PyPI publication uses [Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
+  and is described in [releasing](releasing.md). Source installation remains an option.
 
 ## 3. Validate in real workflows and share a technical preview
 

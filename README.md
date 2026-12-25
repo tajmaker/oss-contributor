@@ -36,7 +36,7 @@ Checked 2026-12-25 13:33 UTC.
 Full record: oss inspect 'example/demo-project#7' --json
 ```
 
-It works the same way on real projects. In December 2026 it reported [axios#11632](https://github.com/axios/axios/issues/11632) as taken and pointed to open pull request [#11633](https://github.com/axios/axios/pull/11633), whose description says it closes that issue. We left the issue alone. [More real cases](docs/real-workflow-cases.md) include ones the tool got wrong at first.
+It works the same way on real projects. In December 2026 it reported [axios#11632](https://github.com/axios/axios/issues/11632) as taken and pointed to open pull request [#11633](https://github.com/axios/axios/pull/11633), whose description says it closes that issue. We left the issue alone. [More real cases](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/real-workflow-cases.md) include ones the tool got wrong at first.
 
 ## Try it
 
@@ -93,13 +93,13 @@ With `--json`, or when the output goes to a pipe or a file, you get the full rec
 | `rules.participation_signal` | `prohibited` if the guide clearly refuses outside pull requests. |
 | `rules.files`, `rules.unchecked_links` | The files it read, and the policy links it did not. Open both yourself. |
 
-`score` only sorts a list. It says nothing about whether a patch would be accepted. All commands and signals are described in the [reference](docs/reference.md).
+`score` only sorts a list. It says nothing about whether a patch would be accepted. All commands and signals are described in the [reference](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/reference.md).
 
 ## Before you write the patch
 
 This step is optional. `oss review-template` creates a form that you fill in yourself: what is wrong, how you plan to fix it, which test will prove it, and why your use of AI fits the project's rules. `oss prepare` then checks GitHub again. It refuses if the issue is taken, if the project bans AI, or if the issue or the rules changed after you started the form.
 
-The form records your own reasoning. It does not mean that a maintainer agreed. See [the review file](docs/reference.md#the-review-file-and-optional-handoff).
+The form records your own reasoning. It does not mean that a maintainer agreed. See [the review file](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/reference.md#the-review-file-and-optional-handoff).
 
 ## Known limits
 
@@ -110,7 +110,7 @@ The form records your own reasoning. It does not mean that a maintainer agreed. 
 - Rules on other websites are not read. The links it notices are listed in `rules.unchecked_links`.
 - CI runs on Linux and Windows. macOS is not tested.
 
-The [benchmark notes](docs/benchmark-method.md) list the invented cases it is checked on, including the ones it gets wrong.
+The [benchmark notes](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/benchmark-method.md) list the invented cases it is checked on, including the ones it gets wrong.
 
 ## Similar tools
 
@@ -122,6 +122,6 @@ AI agents wrote most of the code and documentation under the direction of [the m
 
 ## Help and contributing
 
-Report wrong or missing signals in [Issues](https://github.com/tajmaker/oss-contributor/issues), with a link to the public issue you checked. Leave out tokens and private data. See also [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), the [design notes](docs/design.md), the [roadmap](docs/roadmap.md) and the [changelog](CHANGELOG.md).
+Report wrong or missing signals in [Issues](https://github.com/tajmaker/oss-contributor/issues), with a link to the public issue you checked. Leave out tokens and private data. See also [CONTRIBUTING.md](https://github.com/tajmaker/oss-contributor/blob/HEAD/CONTRIBUTING.md), [SECURITY.md](https://github.com/tajmaker/oss-contributor/blob/HEAD/SECURITY.md), the [design notes](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/design.md), the [roadmap](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/roadmap.md) and the [changelog](https://github.com/tajmaker/oss-contributor/blob/HEAD/CHANGELOG.md).
 
-[MIT](LICENSE)
+[MIT](https://github.com/tajmaker/oss-contributor/blob/HEAD/LICENSE)

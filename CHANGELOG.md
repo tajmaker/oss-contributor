@@ -76,7 +76,16 @@
   command still exits with status 1. Previously one such issue discarded every
   observation for its repository.
 
+- **Availability:** a merged pull request that mentions an open issue is now
+  `check discussion`, not `occupied`: it may have fixed only a part or merely
+  referred to the issue. `prepare` then asks for a `discussion_note`.
+  An open pull request still means `occupied`.
+
 ### Added
+
+- `--login YOUR_LOGIN` or `OSS_LOGIN`: an issue assigned to you alone is no
+  longer `occupied`; one shared with other assignees is `check discussion`.
+  Without the option every assignee counts as before. The comparison is local.
 
 - Optional SOCKS proxy support with a locked dependency and concise startup errors.
 

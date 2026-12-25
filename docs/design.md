@@ -49,7 +49,9 @@ bounded GitHub GETs     deterministic analysis
   guide. Policy revisions include the evaluator version, which must change
   when interpretation semantics change. Pattern matches are signals, not
   legal interpretations or consent.
-- `analysis.py`: deterministic feature extraction, availability and ranking;
+- `analysis.py`: deterministic feature extraction, availability and ranking.
+  Only an open linked pull request or an assignee other than the operator means
+  `occupied`; a merged pull request on an open issue asks for discussion review;
   activity revision binds the observed issue and relevant discussion evidence.
   Missing timeline comments or a redacted cross-reference require discussion
   review. Only the latest snapshot is stored, not a raw transcript or

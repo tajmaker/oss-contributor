@@ -97,7 +97,7 @@ def test_older_observation_cannot_overwrite_newer_record(upstream, run, tmp_path
     "state,merged,availability",
     [
         ("open", None, "occupied"),
-        ("closed", DATE, "occupied"),
+        ("closed", DATE, "check discussion"),
         ("closed", None, "no conflict found"),
     ],
 )
@@ -210,7 +210,7 @@ def test_closed_timeline_pull_without_merge_status_uses_pull_endpoint(upstream, 
     upstream.pulls[12] = {"merged_at": DATE}
     record = json.loads(run("analyze", KEY))
     assert record["linked_pulls"] == [{"number": 12, "state": "merged"}]
-    assert record["availability"] == "occupied"
+    assert record["availability"] == "check discussion"
 
 
 def test_scan_continues_after_a_repository_error(upstream, run):

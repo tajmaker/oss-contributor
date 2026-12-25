@@ -120,6 +120,11 @@ def _current(issue, review, now):
         raise DiscoveryError("Observed project policy indicates AI use is prohibited.")
     if issue.rules.participation_signal == "prohibited":
         raise DiscoveryError("The observed contribution guide prohibits external submissions.")
+    if issue.availability == "occupied" and issue.assignees and not issue.assigned_to_me:
+        raise DiscoveryError(
+            "Issue is occupied: it has an assignee. If that is you, name yourself with "
+            "`oss --login YOUR_LOGIN prepare ...` or OSS_LOGIN."
+        )
     if issue.availability in {"closed", "occupied", "unavailable"}:
         raise DiscoveryError(f"Issue is {issue.availability}.")
     if (

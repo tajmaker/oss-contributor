@@ -12,7 +12,7 @@ from .storage import cached_open, find, save
 GONE = {301, 404, 410}
 
 
-def scan_repo(api, conn, repo, languages, labels, limit):
+def scan_repo(api, conn, repo, languages, labels, limit, login=None):
     """Return the number of open issues observed and a message for each failed one."""
     checked = datetime.now(UTC)
     metadata = api.public_repo(repo)
@@ -47,9 +47,11 @@ def scan_repo(api, conn, repo, languages, labels, limit):
                 update={"state": "unavailable", "checked": checked, "rules": rules}
             )
         raw = validate_issue(raw, repo, number=previous.number)
-        return observe(api, repo, raw, rules, checked)
+        return observe(api, repo, raw, rules, checked, login)
 
-    work = [(raw["number"], partial(observe, api, repo, raw, rules, checked)) for raw in issues]
+    work = [
+        (raw["number"], partial(observe, api, repo, raw, rules, checked, login)) for raw in issues
+    ]
     work += [(issue.number, partial(reconcile, issue)) for issue in cached]
     records = []
     failures = []
@@ -78,7 +80,7 @@ def split_key(key):
     return repository(repo), int(number)
 
 
-def refresh(api, conn, key):
+def refresh(api, conn, key, login=None):
     checked = datetime.now(UTC)
     repo, number = split_key(key)
     metadata = api.public_repo(repo)
@@ -94,7 +96,7 @@ def refresh(api, conn, key):
             ) from None
         raise
     raw = validate_issue(raw, repo, number=number)
-    issue = observe(api, repo, raw, read_rules(api, repo, metadata), checked)
+    issue = observe(api, repo, raw, read_rules(api, repo, metadata), checked, login)
     if save(conn, [issue]) != 1:
         raise DiscoveryError(
             "A newer observation or conflicting timestamp is cached. Refresh again."

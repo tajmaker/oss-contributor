@@ -161,6 +161,22 @@ projection clear, which still requires the operator's review.
 - Both stale-revision checks passed. A separate test changes only the evaluator
   version and verifies that an otherwise current review is rejected.
 
+## Phase 5: merged pull requests ask for review
+
+Case A04 is now a deliberate disagreement with the frozen oracle. It labels an
+open issue with a merged same-project PR a HARD BLOCK. In real repositories such
+a PR often only mentions the issue or fixes a part of it, and the hard block
+could not be lifted even by a completed review. The tool now reports REVIEW and
+requires a discussion note. The oracle is unchanged, so the combined view fell
+from 23/34 to **22/34** and hard-blocker recall from 8/10 to **7/10**. A04 joins
+P03 and P04 as a case where a deliberately false review can produce a packet.
+A03, an open competing PR, is still a hard block.
+
+In the harness, the oracle-aligned operator now leaves the review of a blocked
+availability case unfinished. The tool used to refuse these cases by itself.
+
+## Limits seen outside the frozen suite
+
 Independent cases also found clear limitations beyond the frozen suite.
 For example, a guide containing the lines `No AI-generated contributions.`
 and `Run unit tests.` is REVIEW: the evaluator does not distinguish an

@@ -351,6 +351,7 @@ class Issue(BaseModel):
     github_id: int | None = Field(default=None, gt=0)
     comment_sources: list[CommentSource] = Field(default_factory=list)
     assignees: list[str]
+    assigned_to_me: bool = False  # Compared with --login when observed.
     comments: int
     last_comment: datetime | None
     claim_signal: bool
@@ -376,10 +377,16 @@ class Issue(BaseModel):
     def availability(self):
         if self.state != "open":
             return self.state
-        if self.assignees or any(p.state in {"open", "merged"} for p in self.linked_pulls):
+        if (self.assignees and not self.assigned_to_me) or any(
+            p.state == "open" for p in self.linked_pulls
+        ):
             return "occupied"
+        # A merged PR may have fixed only a part or merely mentioned the issue,
+        # which is still open. Sharing an assignment also needs a conversation.
         if (
-            self.claim_signal
+            len(self.assignees) > 1
+            or any(p.state == "merged" for p in self.linked_pulls)
+            or self.claim_signal
             or self.issue_author_branch_reference
             or self.comment_author_branch_reference
             or self.unresolved_link
@@ -503,7 +510,7 @@ def public_comment_source(event, repo, number, author, message):
     )
 
 
-def observe(api, repo, raw, rules, checked):
+def observe(api, repo, raw, rules, checked, login=None):
     labels = [item["name"] for item in raw["labels"]]
     normalized = {label.casefold() for label in labels}
     pulls = {}
@@ -639,6 +646,8 @@ def observe(api, repo, raw, rules, checked):
     if timeline_incomplete:
         note("missing-comments", observed_comments)
     problem = problem_signals(raw.get("body") or "", normalized)
+    assignees = [a["login"] for a in raw["assignees"]]
+    me = (login or "").removeprefix("@").casefold()
     return Issue(
         repo=repo,
         number=raw["number"],
@@ -647,7 +656,8 @@ def observe(api, repo, raw, rules, checked):
         labels=labels,
         github_id=raw.get("id"),
         comment_sources=[comment_sources[k] for k in sorted(comment_sources)],
-        assignees=[a["login"] for a in raw["assignees"]],
+        assignees=assignees,
+        assigned_to_me=me in {a.casefold() for a in assignees},
         comments=raw["comments"],
         last_comment=last_comment,
         claim_signal=claim,

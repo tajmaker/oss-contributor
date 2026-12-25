@@ -168,10 +168,12 @@ def main() -> None:
             )
             if prepared.exit_code != 1 or packet.exists():
                 raise RuntimeError("An unfilled review must not generate any packet.")
-            print(f"{key}: {status} ({reason})")
-            print(f"  Policy source: {', '.join(record['rules']['files'])}")
-            print("  Template generated: AI use and participation require human decisions.")
-            print(f"  Handoff not created: {prepared.output.strip()}")
+            answer = runner.invoke(cli.app, ["--db", db, "inspect", key, "--text"])
+            if answer.exit_code != 0:
+                raise RuntimeError(answer.output) from answer.exception
+            print(f"\n--- {status}: {reason} ---\n\n{answer.stdout.strip()}\n")
+            print("Review form: created blank, AI use and participation need your decisions.")
+            print(f"Handoff: not created. {prepared.output.strip()}")
 
 
 if __name__ == "__main__":

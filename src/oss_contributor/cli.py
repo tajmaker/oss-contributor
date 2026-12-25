@@ -1,8 +1,10 @@
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
+import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import Enum
@@ -16,6 +18,7 @@ from rich.console import Console
 from rich.table import Table
 
 from . import storage
+from .answer import safe_text, short_answer
 from .discovery import refresh, scan_repo, split_key
 from .github import (
     DEFAULT_REQUEST_BUDGET,
@@ -44,6 +47,17 @@ class Settings(NamedTuple):
     login: str | None
 
 
+AsJson = Annotated[
+    bool | None,
+    typer.Option(
+        "--json/--text",
+        help="Full JSON record or short answer. By default a terminal gets the short answer; "
+        "a pipe or a file gets JSON.",
+        show_default=False,
+    ),
+]
+
+
 @app.callback()
 def main(ctx: typer.Context, db: Db = Path(".oss/discovery.sqlite3"), login: Login = None):
     """Triage public GitHub issues and review contribution evidence locally."""
@@ -63,10 +77,6 @@ def session(ctx):
         raise typer.Exit(1) from exc
 
 
-def safe_text(value):
-    return "".join(c if c.isprintable() else " " for c in value)
-
-
 def report(issue):
     return {
         **issue.model_dump(mode="json"),
@@ -75,6 +85,19 @@ def report(issue):
         "score": issue.scores.total,
         "stale": storage.is_stale(issue, datetime.now(UTC)),
     }
+
+
+def show(issue, as_json):
+    stdout = sys.stdout
+    if as_json is None:
+        as_json = not stdout.isatty()
+    if as_json:
+        typer.echo(json.dumps(report(issue), indent=2))
+        return
+    text = short_answer(issue, width=min(shutil.get_terminal_size().columns, 100))
+    # A redirected Windows console may use a legacy code page that lacks a title's characters.
+    encoding = stdout.encoding or "utf-8"
+    typer.echo(text.encode(encoding, "replace").decode(encoding))
 
 
 def preflight_output(path):
@@ -239,18 +262,17 @@ def list_issues(
 
 
 @app.command()
-def inspect(ctx: typer.Context, key: str):
+def inspect(ctx: typer.Context, key: str, as_json: AsJson = None):
     """Show the last saved analysis for owner/repo#number."""
     with session(ctx) as conn:
-        issue = storage.get(conn, *split_key(key))
-        typer.echo(json.dumps(report(issue), indent=2))
+        show(storage.get(conn, *split_key(key)), as_json)
 
 
 @app.command()
-def analyze(ctx: typer.Context, key: str):
-    """Refresh one issue and show the evidence behind its ranking."""
+def analyze(ctx: typer.Context, key: str, as_json: AsJson = None):
+    """Refresh one issue: is it free, what do the rules say, and what to read."""
     with session(ctx) as conn, connect() as api:
-        typer.echo(json.dumps(report(refresh(api, conn, key, ctx.obj.login)), indent=2))
+        show(refresh(api, conn, key, ctx.obj.login), as_json)
 
 
 @app.command()

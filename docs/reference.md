@@ -8,8 +8,8 @@ Details for people already using the tool. Start with the [README](../README.md)
 | --- | --- |
 | `scan` | Read open issues and contribution signals for explicitly selected projects. At least one `--repo` is required. Repeat `--repo`, `--language` or `--label`. Languages match the repository's primary language; all requested labels must match. |
 | `list` | Show fresh open cached issues. `--keys` prints one exact key per line. `--include-inactive` includes closed, unavailable and stale observations. |
-| `inspect OWNER/REPO#NUMBER` | Show the last cached observation, signals and policy paths without refreshing. |
-| `analyze OWNER/REPO#NUMBER` | Refresh and display an individual issue. If GitHub says that the issue moved to another repository, the command stops and says so. |
+| `inspect OWNER/REPO#NUMBER` | Show the last cached observation without refreshing. Prints the same as `analyze`. |
+| `analyze OWNER/REPO#NUMBER` | Refresh and display an individual issue: a short answer in a terminal, the full JSON record in a pipe or a file. `--json` and `--text` choose one. If GitHub says that the issue moved to another repository, the command stops and says so. |
 | `review-template OWNER/REPO#NUMBER` | Refresh evidence and create an unfilled local review record. |
 | `prepare OWNER/REPO#NUMBER --review-file PATH` | Recheck current evidence against the completed review file and optionally export a local handoff. |
 | `status` | Show cache size and the time of the most recent observation. |
@@ -23,6 +23,11 @@ not reported as `occupied`. The comparison is local.
 When one issue in a `scan` cannot be read, the others are still saved, the failed
 one is named and the command exits with status 1. An earlier observation of an
 issue that has since moved or been deleted becomes `unavailable`.
+
+The short answer of `analyze` and `inspect` is for people: its wording can change
+between versions. Scripts should use `--json`. Every line of it comes from the
+record, which has more, such as all quotes, scores and digests. If a redirected
+Windows console uses a legacy code page, characters it lacks are shown as `?`.
 
 On narrow terminals, `list` shows a compact record per issue. `list --keys` uses
 the same ranking and filters.

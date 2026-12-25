@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **Output of `analyze` and `inspect`:** in a terminal they now print a short
+  answer: whether the issue looks taken and why, the strictest AI rules, and what
+  to open. The JSON record is unchanged and is still what a pipe or a file gets,
+  so scripts that read standard output keep working. A program that runs `oss` in
+  a pseudo-terminal should pass `--json`. `--text` forces the short answer.
 - **Scan compatibility:** `scan` requires at least one explicit `--repo OWNER/REPO`.
   It no longer scans a predefined list when no repositories are selected.
 - **Handoff compatibility:** `prepare --review-file PATH` replaces the

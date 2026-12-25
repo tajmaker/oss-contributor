@@ -161,13 +161,38 @@ projection clear, which still requires the operator's review.
 - Both stale-revision checks passed. A separate test changes only the evaluator
   version and verifies that an otherwise current review is rejected.
 
-Independent cases also found clear limitations beyond the frozen suite.
-For example, a guide containing the lines `No AI-generated contributions.`
-and `Run unit tests.` is REVIEW: the evaluator does not distinguish an
-unqualified policy sentence from an example inside arbitrary prose.
-`AI-generated patches are not accepted.` is also outside the recognized
-short forms. Read the original guide even when automated evidence is neutral,
-and refresh old cached classifications before acting.
+## Phase 5: merged pull requests ask for review
+
+Case A04 is now a deliberate disagreement with the frozen oracle. It labels an
+open issue with a merged same-project PR a HARD BLOCK. In real repositories such
+a PR often only mentions the issue or fixes a part of it, and the hard block
+could not be lifted even by a completed review. The tool now reports REVIEW and
+requires a discussion note. The oracle is unchanged, so the combined view fell
+from 23/34 to **22/34** and hard-blocker recall from 8/10 to **7/10**. A04 joins
+P03 and P04 as a case where a deliberately false review can produce a packet.
+A03, an open competing PR, is still a hard block.
+
+In the harness, the oracle-aligned operator now leaves the review of a blocked
+availability case unfinished. The tool used to refuse these cases by itself.
+
+## Phase 6: bans inside ordinary prose
+
+Bans are now read sentence by sentence, so P03 (Russian) and P04 (prose) are
+HARD BLOCK. The combined view matches **24/34** and finds **9/10** hard
+blockers, without a false hard block; A04 is the deliberate exception above.
+The authors of the change had seen P03 and P04, so this is not independent
+evidence of recall. Other wordings were taken from published policies of
+yt-dlp, Zig, stb, OkHttp and Gentoo; see `tests/test_ai_quotes.py`.
+
+## Limits seen outside the frozen suite
+
+A ban is still recognized only in familiar English and basic Russian wordings.
+A ban limited to one area can count as a ban on the whole project when the
+limit is not in recognized words, and an exception stated in a later paragraph
+is not connected to it.
+Policies in tables or HTML are not quoted. Read the original guide even when
+automated evidence is neutral, and refresh old cached classifications before
+acting.
 
 Run the benchmark again on the exact checkout to reproduce this diagnostic.
 A first result in a synthetic fixture is not a live acceptance guarantee.

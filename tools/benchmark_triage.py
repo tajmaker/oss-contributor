@@ -262,7 +262,7 @@ def fill_review(template, record, case, *, simulated):
     if case["group"] == "policy" and expected in {REVIEW, BLOCK}:
         review["ai_use"]["basis"] = "not_allowed" if expected == BLOCK else "unknown"
         review["ai_use"]["reason"] = "The applicable AI scope is not confirmed by this fixture."
-    if (expected == REVIEW and case["group"] == "availability") or expected == UNKNOWN:
+    if (expected in {REVIEW, BLOCK} and case["group"] == "availability") or expected == UNKNOWN:
         review["discussion_note"] = ""
         review["intent"] = "unknown"
     return review

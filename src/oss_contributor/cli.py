@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import typer
 from pydantic import ValidationError
@@ -29,18 +29,31 @@ from .review import review_template as make_review_template
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 Db = Annotated[Path, typer.Option("--db", envvar="OSS_DB", help="Local SQLite database.")]
+Login = Annotated[
+    str | None,
+    typer.Option(
+        "--login",
+        envvar="OSS_LOGIN",
+        help="Your GitHub login. An issue assigned to you is not reported as occupied.",
+    ),
+]
+
+
+class Settings(NamedTuple):
+    db: Path
+    login: str | None
 
 
 @app.callback()
-def main(ctx: typer.Context, db: Db = Path(".oss/discovery.sqlite3")):
+def main(ctx: typer.Context, db: Db = Path(".oss/discovery.sqlite3"), login: Login = None):
     """Triage public GitHub issues and review contribution evidence locally."""
-    ctx.obj = db
+    ctx.obj = Settings(db, login)
 
 
 @contextmanager
 def session(ctx):
     try:
-        with storage.database(ctx.obj) as conn:
+        with storage.database(ctx.obj.db) as conn:
             yield conn
     except (DiscoveryError, OSError, sqlite3.Error) as exc:
         typer.echo(f"Error: {exc}", err=True)
@@ -143,7 +156,7 @@ def scan(
         failed = False
         for name in repos:
             try:
-                count = scan_repo(api, conn, name, languages, label, limit)
+                count, failures = scan_repo(api, conn, name, languages, label, limit, ctx.obj.login)
             except ScanLimit:
                 raise
             except DiscoveryError as exc:
@@ -153,7 +166,11 @@ def scan(
                 typer.echo(f"{name}: unexpected response or invalid stored data.", err=True)
                 failed = True
             else:
-                typer.echo(f"{name}: {count} observed")
+                for failure in failures:
+                    typer.echo(failure, err=True)
+                failed |= bool(failures)
+                skipped = f", {len(failures)} not read" if failures else ""
+                typer.echo(f"{name}: {count} observed{skipped}")
         if failed:
             raise typer.Exit(1)
 
@@ -233,7 +250,7 @@ def inspect(ctx: typer.Context, key: str):
 def analyze(ctx: typer.Context, key: str):
     """Refresh one issue and show the evidence behind its ranking."""
     with session(ctx) as conn, connect() as api:
-        typer.echo(json.dumps(report(refresh(api, conn, key)), indent=2))
+        typer.echo(json.dumps(report(refresh(api, conn, key, ctx.obj.login)), indent=2))
 
 
 @app.command()
@@ -246,7 +263,7 @@ def review_template(
     with session(ctx) as conn:
         preflight_output(out)
         with connect() as api:
-            template = make_review_template(refresh(api, conn, key))
+            template = make_review_template(refresh(api, conn, key, ctx.obj.login))
             output(json.dumps(template, indent=2), out)
 
 
@@ -309,7 +326,7 @@ def prepare(
     with session(ctx) as conn:
         preflight_output(out)
         with connect() as api:
-            issue = refresh(api, conn, key)
+            issue = refresh(api, conn, key, ctx.obj.login)
             packet = prepare_reviewed(issue, raw)
             output(json.dumps(packet, indent=2), out)
 

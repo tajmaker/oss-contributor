@@ -117,9 +117,17 @@ def parse_review(raw: bytes) -> ReviewRecord:
 
 def _current(issue, review, now):
     if issue.rules.ai == "prohibited":
-        raise DiscoveryError("Observed project policy indicates AI use is prohibited.")
+        quotes = "".join(
+            f'\n  "{quote.text}" ({quote.source})' for quote in issue.rules.ai_quotes if quote.ban
+        )
+        raise DiscoveryError("Observed project policy indicates AI use is prohibited." + quotes)
     if issue.rules.participation_signal == "prohibited":
         raise DiscoveryError("The observed contribution guide prohibits external submissions.")
+    if issue.availability == "occupied" and issue.assignees and not issue.assigned_to_me:
+        raise DiscoveryError(
+            "Issue is occupied: it has an assignee. If that is you, name yourself with "
+            "`oss --login YOUR_LOGIN prepare ...` or OSS_LOGIN."
+        )
     if issue.availability in {"closed", "occupied", "unavailable"}:
         raise DiscoveryError(f"Issue is {issue.availability}.")
     if (

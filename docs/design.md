@@ -46,15 +46,25 @@ bounded GitHub GETs     deterministic analysis
   found. Track AI policy and external submission rules separately; a nested
   or quoted denial is not automatically a project-wide rule. A handoff veto
   for external submissions requires a clear declaration in the effective
-  guide. Policy revisions include the evaluator version, which must change
+  guide. An AI veto requires an unconditional sentence in the effective guide,
+  a root or `.github` policy file, the README's section on contributing, or a
+  document one of them points to. Vendored projects are not read.
+  Policy revisions include the evaluator version, which must change
   when interpretation semantics change. Pattern matches are signals, not
   legal interpretations or consent.
-- `analysis.py`: deterministic feature extraction, availability and ranking;
+- `ai_policy.py`: line scan for visible sentences that restrict AI use. It skips
+  quotations, code and examples and never treats a conditional rule as a ban.
+  Sentences are kept in the local record so that the operator can read them.
+- `analysis.py`: deterministic feature extraction, availability and ranking.
+  Only an open linked pull request or an assignee other than the operator means
+  `occupied`; a merged pull request on an open issue asks for discussion review;
   activity revision binds the observed issue and relevant discussion evidence.
   Missing timeline comments or a redacted cross-reference require discussion
   review. Only the latest snapshot is stored, not a raw transcript or
   complete history.
-- `storage.py`: transactional repository batches in SQLite. Earlier-started
+- `storage.py`: transactional repository batches in SQLite. A batch holds the
+  issues that were read completely; a failed one is reported and keeps its
+  previous record. Earlier-started
   observations cannot replace a later saved observation. A rejected refresh
   cannot emit a handoff; top-K shortlist retains at most K ranked records
   while evaluating all cached records. Full export still reads the full set.

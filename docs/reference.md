@@ -45,9 +45,8 @@ durability is not guaranteed.
 The public GitHub API can be used without a token. If you need one, supply a
 least-privilege read-only token via `GITHUB_TOKEN` or `GH_TOKEN`; the CLI does
 not read the GitHub CLI credential store. If your configured proxy uses SOCKS,
-install the optional dependency with `uv sync --locked --extra socks` and
-include `--extra socks` in subsequent `uv run --locked` commands. The CLI
-honors the configured proxy and does not silently bypass it.
+install the optional dependency with `uv tool install 'oss-contributor[socks]'`.
+The CLI honors the configured proxy and does not silently bypass it.
 
 ## How to read the evidence
 
@@ -115,11 +114,12 @@ Start by reading the issue, discussion and original contribution rules.
 Generate a separate local review file for the issue you intend to work on:
 
 ```sh
-uv run --locked oss review-template 'OWNER/REPO#123' --out .oss/review.json
+oss review-template 'OWNER/REPO#123' --out .oss/review.json
 ```
 
-The template and packet paths below use this checkout's Git-ignored `.oss/`
-directory; with a custom database elsewhere, create the output directory first.
+The template and packet paths below use the `.oss/` directory that holds the
+default database. Git ignores it only in this project's own checkout. With a
+custom database elsewhere, create the output directory first.
 If a file already exists, choose a fresh filename rather than overwriting it.
 An existing destination or missing output directory is detected before refreshing
 GitHub evidence; a final no-replace check still protects against another writer
@@ -159,7 +159,7 @@ third-party message, a credential or private data into the form. If you cannot
 justify a decision, leave it unconfirmed and don't generate a handoff.
 
 ```sh
-uv run --locked oss prepare 'OWNER/REPO#123' --review-file .oss/review.json --out .oss/review-context.json
+oss prepare 'OWNER/REPO#123' --review-file .oss/review.json --out .oss/review-context.json
 ```
 
 `prepare` reads a regular local UTF-8 JSON file up to 64 KiB, refreshes the

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
+
+The first version on PyPI. Changes since the source previews of December 2026:
 
 ### Changed
 
@@ -131,7 +133,7 @@
   built but not independently installed.
 - PyPI packaging: metadata, the command `oss-contributor` next to `oss` so that
   `uvx oss-contributor` works, and a workflow that publishes a `v*` release with
-  trusted publishing, without a stored token. Nothing is published yet.
+  trusted publishing, without a stored token.
 - Independently specified 36-case offline benchmark with a frozen oracle,
   explicit limitations and reported mismatches.
 - Contributor and security guidance, release criteria, and a plan for measuring

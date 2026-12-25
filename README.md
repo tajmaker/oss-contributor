@@ -10,7 +10,7 @@ Check whether a GitHub issue is still worth your time, before you write a patch.
 
 It never writes to GitHub, opens a pull request or calls an AI model. A GitHub token is optional.
 
-> **Technical preview, installed from source.** It can miss things. Treat it as a first look, and read the project's own pages before you start. See [known limits](#known-limits).
+> **Early version.** It can miss things. Treat it as a first look, and read the project's own pages before you start. See [known limits](#known-limits).
 
 ## What you get
 
@@ -40,38 +40,44 @@ It works the same way on real projects. In December 2026 it reported [axios#1163
 
 ## Try it
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.12 or 3.13.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/). It downloads Python 3.12 or 3.13 if you have neither.
+
+Look at an issue you were thinking of taking:
 
 ```sh
-git clone --branch preview-2026-12-25 --single-branch https://github.com/tajmaker/oss-contributor.git
-cd oss-contributor
-uv sync --locked
-uv run --locked --offline python examples/offline_demo.py
+uvx oss-contributor analyze 'OWNER/REPO#123'
 ```
 
-The last command runs the demo without touching GitHub. If you want to check what you cloned, the [release notes](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-25) name the exact commit.
-
-> The short answer shown above is newer than this release, which prints the JSON record instead. To get it now, install from the `dev` branch: leave out `--branch preview-2026-12-25`.
-
-Now look at an issue you were thinking of taking:
+To keep the tool, install it. The command is then just `oss`:
 
 ```sh
-uv run --locked oss analyze 'OWNER/REPO#123'
+uv tool install oss-contributor
+oss analyze 'OWNER/REPO#123'
 ```
 
 Or scan a few recently updated issues in one project:
 
 ```sh
-uv run --locked oss scan --repo OWNER/REPO --limit 3
-uv run --locked oss list
+oss scan --repo OWNER/REPO --limit 3
+oss list
 ```
+
+What it finds is kept in a folder named `.oss` in the current directory. If you run it inside another project's checkout, do not commit that folder. Set `OSS_DB` to a file path to keep one database elsewhere.
 
 Without a token GitHub allows 60 requests an hour, and one `analyze` can use a few dozen on a large project. For more, set `GITHUB_TOKEN` to a read-only token.
 
 If the issue is assigned to you, say who you are, or it is reported as `occupied`:
 
 ```sh
-uv run --locked oss --login YOUR_LOGIN analyze 'OWNER/REPO#123'
+oss --login YOUR_LOGIN analyze 'OWNER/REPO#123'
+```
+
+To see it work without touching GitHub, run the demo from the source:
+
+```sh
+git clone https://github.com/tajmaker/oss-contributor.git
+cd oss-contributor
+uv run --locked python examples/offline_demo.py
 ```
 
 ## Reading the answer

@@ -82,7 +82,8 @@ honors the configured proxy and does not silently bypass it.
   review. Examples and unscoped, nested AI policy text are evidence to read,
   not project-wide vetoes. A license does not tell you whether AI assistance
   is welcome. `ai_quotes` holds up to eight sentences about AI use with
-  their source file: bans first, then disclosure requirements, then other rules.
+  their source file: bans first, then the strictest other limit, then a disclosure
+  requirement, then other rules.
   `ban: true` marks an unconditional refusal in a document that binds the
   project, and only that makes `ai` `prohibited`. Recognized wordings are
   familiar English and basic Russian ones; other bans stay `review`, and

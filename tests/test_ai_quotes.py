@@ -6,7 +6,7 @@ import httpx
 import pytest
 from conftest import KEY
 
-from oss_contributor.ai_policy import is_ban, plain, restrictions
+from oss_contributor.ai_policy import REFUSE, is_ban, plain, quote_order, restrictions
 
 GUIDE = ".github/CONTRIBUTING.md"
 
@@ -238,18 +238,83 @@ def test_underlined_headings_open_and_close_sections(upstream, run):
     assert [quote["text"] for quote in rules(run)["ai_quotes"]] == ["Please write it yourself."]
 
 
-def test_disclosure_comes_right_after_bans_and_license_text_is_left_out(upstream, run):
+def test_disclosure_is_kept_among_many_limits_and_license_text_is_left_out(upstream, run):
     upstream.files["LICENSE.md"] = "The AI model must not be redistributed with contributions."
     upstream.files[GUIDE] = "\n\n".join(
         [f"Rule {n}: an LLM must not merge pull requests." for n in range(9)]
         + ["You must disclose AI assistance.", "AI-generated code is prohibited."]
     )
     quotes = rules(run)["ai_quotes"]
-    assert [quote["text"] for quote in quotes[:2]] == [
+    assert [quote["text"] for quote in quotes[:3]] == [
         "AI-generated code is prohibited.",
+        "Rule 0: an LLM must not merge pull requests.",
         "You must disclose AI assistance.",
     ]
     assert {quote["source"] for quote in quotes} == {GUIDE}
+
+
+# Published wordings (requests, uv, pytest, Flutter, MicroPython, dlt, Polars, QuTiP).
+@pytest.mark.parametrize(
+    "strictest",
+    [
+        "Absolutely no unsupervised agentic tools like OpenClaw.",
+        "We do not allow autonomous agents to be used for contributing to our projects.",
+        "Purely agentic contributions are not accepted.",
+        "Do not run an unsupervised agent that posts comments to the issue database.",
+        'Please do not allow "AI Agents" to submit Pull Requests by themselves.',
+        "Autonomous submissions are not accepted.",
+        "No AI-generated media or text (other than code) is allowed.",
+        "Fully autonomous or unsupervised AI agents are not allowed to submit Pull Requests.",
+    ],
+)
+def test_strictest_limit_is_quoted_first_without_becoming_a_ban(upstream, run, strictest):
+    upstream.files["AI_POLICY.md"] = "\n\n".join(
+        [
+            "We appreciate that we can't realistically police whether you use an LLM.",
+            "Every contribution has to be backed by a human who owns it.",
+            "No LLM bots in co-author trailers.",
+            "You must disclose AI use.",
+            "AI tools often lack transparency about their training data.",
+            strictest,
+        ]
+    )
+    result = rules(run)
+    assert result["ai"] == "review"
+    assert not any(quote["ban"] for quote in result["ai_quotes"])
+    texts = [quote["text"] for quote in result["ai_quotes"]]
+    assert texts[:3] == [
+        strictest,
+        "You must disclose AI use.",
+        "No LLM bots in co-author trailers.",
+    ]
+    assert texts[-1].startswith("We appreciate")
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "You accept full responsibility for it.",
+        "However, due to both legal and human reasons, we have to establish boundaries.",
+        "We take the responsibility for this project very seriously.",
+        "This policy is for external contributors, not members of the team.",
+    ],
+)
+def test_general_remarks_in_an_ai_policy_are_not_quoted(sentence):
+    assert restrictions(sentence, rules_document=True, ai_document=True) == []
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "AI use is not prohibited.",
+        "We do not classify contributions by how much AI was involved.",
+        "Please do not worry if you used AI.",
+        "There is no intent to exclude AI users.",
+        "You do not need to tell us that you used AI for spelling.",
+    ],
+)
+def test_lenient_sentences_do_not_count_as_limits(sentence):
+    assert quote_order(sentence)[0] != REFUSE
 
 
 def test_vendored_projects_neither_give_rules_nor_use_up_the_link_limit(upstream, run):

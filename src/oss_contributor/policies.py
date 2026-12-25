@@ -9,7 +9,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field
 
-from .ai_policy import AI, DISCLOSURE, paragraphs, restrictions
+from .ai_policy import AI, DISCLOSE, REFUSE, paragraphs, restrictions
 from .github import DiscoveryError, ScanLimit, repository
 
 PolicyState = Literal["unknown", "review", "permitted", "prohibited"]
@@ -172,7 +172,10 @@ def authoritative_ai_file(path: str, guide: str | None, *, pointer=False) -> boo
 
 
 def ai_policy_quotes(ai_documents, guide, link_targets):
-    """Pick the sentences to show: bans first, then disclosure, then other rules."""
+    """Pick the sentences to show: bans, the strictest limit, disclosure, then the rest.
+
+    Only bans decide anything, so the order of the others cannot change the result.
+    """
     ranked = []
     for path in sorted(ai_documents, key=policy_file_priority):
         name = PurePosixPath(path).name.casefold().split(".")[0]
@@ -190,10 +193,15 @@ def ai_policy_quotes(ai_documents, guide, link_targets):
             ai_sections=(binding or priority < 2) and name != "agents",
         ):
             ban = found.ban and (binding or (readme and found.about_contributing))
-            kind = 0 if ban else 1 if found.ban else 2 if DISCLOSURE.search(found.text) else 3
             quote = PolicyQuote(source=path, text=found.text[:MAX_QUOTE_LENGTH], ban=ban)
-            ranked.append((kind, not binding, quote))
-    ranked.sort(key=lambda item: item[:2])
+            ranked.append((not ban, not found.ban, *found.order, not binding, quote))
+    ranked.sort(key=lambda item: item[:-1])
+    # Many limits must not push the duty to disclose AI use out of the list.
+    for kind in (DISCLOSE, REFUSE):
+        first = next((item for item in ranked if item[1] and item[2] == kind), None)
+        if first:
+            ranked.remove(first)
+            ranked.insert(sum(not item[1] for item in ranked), first)
     # A document that is also linked appears twice; keep the first copy of a sentence.
     unique = {}
     for *_, quote in ranked:

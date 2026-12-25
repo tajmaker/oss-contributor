@@ -6,6 +6,10 @@ from .github import DiscoveryError, GitHubStatus, repository
 from .policies import read_rules
 from .storage import cached_open, find, save
 
+# GitHub answers 301 for an issue transferred to another repository and 404 or
+# 410 for a deleted or hidden one. None of them can be worked on at this address.
+GONE = {301, 404, 410}
+
 
 def scan_repo(api, conn, repo, languages, labels, limit):
     checked = datetime.now(UTC)
@@ -34,7 +38,7 @@ def scan_repo(api, conn, repo, languages, labels, limit):
             try:
                 raw = api.get(f"/repos/{repo}/issues/{previous.number}").json()
             except GitHubStatus as exc:
-                if exc.status not in {404, 410}:
+                if exc.status not in GONE:
                     raise
                 record = previous.model_copy(
                     update={"state": "unavailable", "checked": checked, "rules": rules}
@@ -62,8 +66,13 @@ def refresh(api, conn, key):
     try:
         raw = api.get(f"/repos/{repo}/issues/{number}").json()
     except GitHubStatus as exc:
-        if exc.status in {404, 410} and (previous := find(conn, repo, number)) is not None:
+        if exc.status in GONE and (previous := find(conn, repo, number)) is not None:
             save(conn, [previous.model_copy(update={"state": "unavailable", "checked": checked})])
+        if exc.status == 301:
+            raise DiscoveryError(
+                f"{repo}#{number} was moved to another repository (HTTP 301). "
+                "Open it on GitHub to find its new address."
+            ) from None
         raise
     raw = validate_issue(raw, repo, number=number)
     issue = observe(api, repo, raw, read_rules(api, repo, metadata), checked)

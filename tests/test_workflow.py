@@ -236,7 +236,7 @@ def test_scan_budget_stops_before_requesting_next_repository(upstream, run):
     assert len(upstream.requests) == 1
 
 
-@pytest.mark.parametrize("status", [200, 404, 410])
+@pytest.mark.parametrize("status", [200, 301, 404, 410])
 def test_next_scan_reconciles_issue_missing_from_open_results(upstream, run, status):
     run("scan", "--repo", "example/project")
     upstream.issue_status = status
@@ -247,6 +247,16 @@ def test_next_scan_reconciles_issue_missing_from_open_results(upstream, run, sta
     )
     assert "Example" not in run("list")
     assert "Example" in run("list", "--include-inactive")
+
+
+def test_moved_issue_is_reported_without_following_the_redirect(upstream, run):
+    run("analyze", KEY)
+    upstream.extra_routes[f"{ROOT}/issues/7"] = httpx.Response(
+        301, headers={"Location": "https://api.github.com/repositories/99/issues/3"}
+    )
+    assert "moved to another repository" in run("analyze", KEY, ok=False)
+    assert json.loads(run("inspect", KEY))["state"] == "unavailable"
+    assert not any(r.url.path.startswith("/repositories/") for r in upstream.requests)
 
 
 def test_active_list_and_history_rank_with_policy_and_freshness(upstream, run, tmp_path):
@@ -499,7 +509,7 @@ def test_policy_file_limit_prioritizes_explicit_and_nested_rules(upstream, run, 
     assert rules["ai_sources"] == ["docs/policies/AI_POLICY.md"]
 
 
-@pytest.mark.parametrize("status", [404, 410])
+@pytest.mark.parametrize("status", [301, 404, 410])
 @pytest.mark.parametrize("command", ["analyze", "prepare"])
 def test_direct_refresh_records_unavailable_only_for_cached_issues(
     upstream, run, reviewed_file, tmp_path, status, command

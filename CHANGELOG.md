@@ -66,6 +66,10 @@
   A missing comment count match or redacted cross-reference requires review
   rather than implying no conflict.
 
+- An issue transferred to another repository (HTTP 301) is recorded as
+  unavailable. Previously one moved issue in the cache made every later scan of
+  that repository fail. The redirect is reported, not followed.
+
 ### Added
 
 - Optional SOCKS proxy support with a locked dependency and concise startup errors.

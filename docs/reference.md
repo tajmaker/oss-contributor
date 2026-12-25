@@ -118,8 +118,8 @@ oss review-template 'OWNER/REPO#123' --out .oss/review.json
 ```
 
 The template and packet paths below use the `.oss/` directory that holds the
-default database. Git ignores it only in this project's own checkout. With a
-custom database elsewhere, create the output directory first.
+default database. The tool puts a `.gitignore` there, so Git leaves the folder
+out. With a custom database elsewhere, create the output directory first.
 If a file already exists, choose a fresh filename rather than overwriting it.
 An existing destination or missing output directory is detected before refreshing
 GitHub evidence; a final no-replace check still protects against another writer

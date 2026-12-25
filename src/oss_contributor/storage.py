@@ -1,5 +1,5 @@
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from heapq import nsmallest
 from pathlib import Path
@@ -13,6 +13,10 @@ FRESH_FOR = timedelta(days=7)
 @contextmanager
 def database(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent.name == ".oss":
+        # The default folder may stand in another project's checkout: keep it out of commits.
+        with suppress(OSError), open(path.parent / ".gitignore", "x", encoding="ascii") as file:
+            file.write("*\n")
     with closing(sqlite3.connect(path, timeout=15)) as conn:
         with conn:
             conn.execute("""

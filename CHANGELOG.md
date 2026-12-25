@@ -120,6 +120,9 @@ The first version on PyPI. Changes since the source previews of December 2026:
 
 ### Added
 
+- The default `.oss` folder gets a `.gitignore`, so that running the tool inside
+  another project's checkout does not add files to your next commit.
+
 - `--login YOUR_LOGIN` or `OSS_LOGIN`: an issue assigned to you alone is no
   longer `occupied`; one shared with other assignees is `check discussion`.
   Without the option every assignee counts as before. The comparison is local.

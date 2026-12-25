@@ -62,7 +62,7 @@ oss scan --repo OWNER/REPO --limit 3
 oss list
 ```
 
-What it finds is kept in a folder named `.oss` in the current directory. If you run it inside another project's checkout, do not commit that folder. Set `OSS_DB` to a file path to keep one database elsewhere.
+What it finds is kept in a folder named `.oss` in the current directory. Git ignores that folder, so it does not end up in your commits. Set `OSS_DB` to a file path to keep one database elsewhere.
 
 Without a token GitHub allows 60 requests an hour, and one `analyze` can use a few dozen on a large project. For more, set `GITHUB_TOKEN` to a read-only token.
 

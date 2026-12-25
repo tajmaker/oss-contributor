@@ -187,8 +187,9 @@ yt-dlp, Zig, stb, OkHttp and Gentoo; see `tests/test_ai_quotes.py`.
 ## Limits seen outside the frozen suite
 
 A ban is still recognized only in familiar English and basic Russian wordings.
-A ban limited to one area, such as a directory, counts as a ban on the whole
-project, and an exception stated in a later paragraph is not connected to it.
+A ban limited to one area can count as a ban on the whole project when the
+limit is not in recognized words, and an exception stated in a later paragraph
+is not connected to it.
 Policies in tables or HTML are not quoted. Read the original guide even when
 automated evidence is neutral, and refresh old cached classifications before
 acting.

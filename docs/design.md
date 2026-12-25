@@ -47,7 +47,8 @@ bounded GitHub GETs     deterministic analysis
   or quoted denial is not automatically a project-wide rule. A handoff veto
   for external submissions requires a clear declaration in the effective
   guide. An AI veto requires an unconditional sentence in the effective guide,
-  a root or `.github` policy file, or a document one of them points to.
+  a root or `.github` policy file, the README's section on contributing, or a
+  document one of them points to. Vendored projects are not read.
   Policy revisions include the evaluator version, which must change
   when interpretation semantics change. Pattern matches are signals, not
   legal interpretations or consent.

@@ -160,8 +160,52 @@ CONTRIBUTING = re.compile(r"\b(?:contribut\w+|pull requests?)\b", re.I)
 DISCLOSURE = re.compile(
     r"\b(?:disclos\w*|declare\w*|transparen\w*|assisted-by|acknowledg\w*)\b", re.I
 )
+# Tools that act on their own, and slang, whether or not the sentence says "AI".
+# Used to choose and order quotes, never to report a ban.
+AGENTS = re.compile(
+    r"\b(?:agentic|autonomous(?:ly)?|(?:unsupervised|coding) (?:\w+ )?agents?)\b", re.I
+)
+SLANG = re.compile(r"\b(?:vibe[- ]cod\w+|slop)\b", re.I)
+# A refusal of some use of AI. Unlike BANS it may be partial or conditional.
+_REFUSES = (
+    r"(?:accept|allow|permit|tolerate|merge|want|welcome)|(?:will|may) (?:close|reject|decline)"
+)
+FORBIDS = re.compile(
+    r"^(?:\w+ly )?no (?!need\b|one\b|longer\b|matter\b)"
+    r"|(?:^|[,;:] |\b(?:please|and|or) )(?:do not|don['’]t|never)\b"
+    r"(?! (?:take offen[cs]e|worry|hesitate|forget|need|be afraid))"
+    rf"|\b(?:do|does|will|can)(?: not|n['’]t) {_REFUSES}|\b(?:cannot|won['’]t) {_REFUSES}"
+    r"|\b(?:must|shall)(?: not|n['’]t)\b"
+    r"|\b(?:should|can)(?: not|n['’]t) (?:be|use|submit|open|send|post|add)\b"
+    r"|\b(?:cannot|may not) (?:be used|use|submit|open)\b"
+    r"|\bnot (?:be )?(?:accepted|acceptable|allowed|permitted|tolerated|welcome)\b"
+    r"|(?<!not )(?<!n['’]t )\b(?:prohibited|forbidden|forbids?|prohibits?|banned|unacceptable)\b"
+    r"|\b(?:permanent|immediate|instant) ban\b|\bwe (?:will|may) (?:close|reject|decline)\b"
+    r"|\bwill be (?:\w+ly )?(?:closed|rejected|declined|removed|banned|blocked)\b"
+    r"|\b(?:запрещ\w*|не (?:принима|допуска|использ)\w*)\b",
+    re.I,
+)
+_EMPHASIS = re.compile(
+    r"\b(?:absolutely|strictly|expressly|under no circumstances|zero tolerance|permanent|"
+    r"in any (?:way|form)|at all)\b",
+    re.I,
+)
+_MAKES_WORK = re.compile(rf"\bagent(?:s|ic)?\b|\bcontribut\w+|\b{_WORK}|{_RU_WORK.pattern}", re.I)
+# What the contributor has to do, as opposed to words about responsibility in general.
+OBLIGATION = re.compile(
+    r"\b(?:must|shall|ha(?:s|ve) to be|requir(?:e|es|ed)|never|cannot|only|without|themselves|"
+    r"yourself|non-negotiable|(?:by|from) (?:a|an) (?:\w+ )?human|human[- ](?:review\w*|written)|"
+    r"do not|no|closed|rejected|должн\w*|обязан\w*|только|нельзя)\b|\bdon['’]t\b",
+    re.I,
+)
+DISCLOSURE_DUTY = re.compile(
+    r"\b(?:must|shall|should|always|requir(?:e|es|ed)|ask|expect|has to|have to|need to)\b"
+    r"|^(?:please )?(?:disclose|declare|acknowledge)\b",
+    re.I,
+)
 _ALERT = re.compile(r"(?m)^ {0,3}> ?\[!\w+\][ \t]*\n((?: {0,3}>.*(?:\n|\Z))*)")
 _SENTENCE_END = re.compile(r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!etc\.)[*_]*\s+")
+REFUSE, DISCLOSE, OBLIGE, REMARK = range(4)  # Kinds of quotes, in the order they are shown.
 
 
 class Paragraph(NamedTuple):
@@ -174,6 +218,7 @@ class Restriction(NamedTuple):
     text: str
     ban: bool
     about_contributing: bool
+    order: tuple[int, int]  # Which of the sentences that are not bans to show first.
 
 
 def paragraphs(text):
@@ -286,12 +331,36 @@ def is_ban(sentence):
     )
 
 
+def names_ai(sentence):
+    return any(pattern.search(sentence) for pattern in (AI, AGENTS, SLANG))
+
+
+def states_duty(sentence):
+    return bool(OBLIGATION.search(sentence) or DISCLOSURE.search(sentence))
+
+
+def quote_order(sentence):
+    """Sort key: refusals, then disclosure, then other duties, then remarks on AI.
+
+    The strictest refusals are the emphatic ones and those about code or agents,
+    rather than, say, commit trailers.
+    """
+    if DISCLOSURE.search(sentence):
+        return DISCLOSE, not DISCLOSURE_DUTY.search(sentence)
+    if names_ai(sentence) and FORBIDS.search(sentence):
+        strictness = (_EMPHASIS, _MAKES_WORK, AGENTS)
+        return REFUSE, -sum(bool(pattern.search(sentence)) for pattern in strictness)
+    if OBLIGATION.search(sentence):
+        return OBLIGE, not names_ai(sentence)
+    return REMARK, 0
+
+
 def restrictions(text, *, rules_document=False, ai_document=False, ai_sections=False):
     """Return a Restriction for every visible sentence that restricts AI use.
 
-    In an AI policy, or under an AI heading if ai_sections is set, a sentence need
-    not name AI again. Outside contribution rules, such as in the README of an AI
-    library, it must also concern contributions.
+    In an AI policy, or under an AI heading if ai_sections is set, a sentence that
+    states a duty need not name AI again. Outside contribution rules, such as in
+    the README of an AI library, it must also concern contributions.
     """
     found = []
     for block in paragraphs(text):
@@ -300,12 +369,16 @@ def restrictions(text, *, rules_document=False, ai_document=False, ai_sections=F
         for sentence, following in zip(sentences, [*sentences[1:], ""], strict=True):
             if is_ban(sentence):
                 ban = not REVERSAL.match(following)
-                found.append(Restriction(sentence, ban, block.about_contributing))
+                found.append(
+                    Restriction(sentence, ban, block.about_contributing, quote_order(sentence))
+                )
             elif (
                 sentence.count(" ") > 2  # Not a bare heading such as "Disclosure".
-                and (about_ai or AI.search(sentence))
+                and (names_ai(sentence) or (about_ai and states_duty(sentence)))
                 and RESTRICTION.search(sentence)
                 and (rules_document or SUBJECT.search(sentence))
             ):
-                found.append(Restriction(sentence, False, block.about_contributing))
+                found.append(
+                    Restriction(sentence, False, block.about_contributing, quote_order(sentence))
+                )
     return found

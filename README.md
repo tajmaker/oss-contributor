@@ -118,6 +118,10 @@ The form records your own reasoning. It does not mean that a maintainer agreed. 
 
 The [benchmark notes](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/benchmark-method.md) list the invented cases it is checked on, including the ones it gets wrong.
 
+## AI rules of other projects
+
+[What open source projects say about AI in contributions](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/ai-policies.md) is a table you can use without the tool. Each row quotes a project's own rule and links to the exact line. It was collected by reading the files, not with `oss`.
+
 ## Similar tools
 
 [taken?](https://github.com/RogueAlg0/taken) gives a quick GO, TAKEN or CAUTION verdict, installs from PyPI and works as an MCP server. [pr-preflight](https://github.com/DipPansuriya/pr-preflight) reads a project's contribution rules and checks your branch against them. If you want a one-line answer or a check before you submit, start there. This project keeps what it found in a local database and asks you to write down your reasoning before you begin.

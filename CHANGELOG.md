@@ -128,7 +128,10 @@
   the real CLI without credentials, live API calls or a model.
 - Read-only Linux and Windows CI with Python 3.12 and 3.13 for lint, formatting,
   tests, distribution builds and installed-wheel smoke checks. The sdist is
-  built but not independently installed. No publication or PyPI workflow.
+  built but not independently installed.
+- PyPI packaging: metadata, the command `oss-contributor` next to `oss` so that
+  `uvx oss-contributor` works, and a workflow that publishes a `v*` release with
+  trusted publishing, without a stored token. Nothing is published yet.
 - Independently specified 36-case offline benchmark with a frozen oracle,
   explicit limitations and reported mismatches.
 - Contributor and security guidance, release criteria, and a plan for measuring

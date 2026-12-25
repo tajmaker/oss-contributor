@@ -14,26 +14,29 @@ It never writes to GitHub, opens a pull request or calls an AI model. A GitHub t
 
 ## What you get
 
-This is what `oss analyze` returns for an issue in the invented project that comes with the demo (excerpt). The issue is taken, pull request 12 is why, and the AI policy is quoted:
+This is what `oss analyze` prints in a terminal for an issue in the invented project that comes with the demo. The issue is taken, pull request 12 is why, and the AI policy is quoted:
 
-```json
-{
-  "availability": "occupied",
-  "linked_pulls": [{"number": 12, "state": "open"}],
-  "rules": {
-    "ai": "review",
-    "ai_quotes": [
-      {
-        "source": "AI_POLICY.md",
-        "text": "AI-assisted contributions require human review and disclosure.",
-        "ban": false
-      }
-    ]
-  }
-}
+```text
+example/demo-project#7: Correct the example preview
+
+Is it free? Probably not:
+  - Open pull request #12 is linked.
+
+AI rules: read them. No full ban was recognized, but one can be missed.
+  From AI_POLICY.md:
+  - "AI-assisted contributions require human review and disclosure."
+
+Open before you start:
+  https://github.com/example/demo-project/issues/7 (0 comments)
+  https://github.com/example/demo-project/pull/12
+  https://github.com/example/demo-project/blob/HEAD/AI_POLICY.md
+  https://github.com/example/demo-project/blob/HEAD/CONTRIBUTING.md
+
+Checked 2026-12-25 13:33 UTC.
+Full record: oss inspect 'example/demo-project#7' --json
 ```
 
-It works the same way on real projects. In December 2026 it reported [axios#11632](https://github.com/axios/axios/issues/11632) as `occupied` and pointed to open pull request [#11633](https://github.com/axios/axios/pull/11633), whose description says it closes that issue. We left the issue alone. [More real cases](docs/real-workflow-cases.md) include ones the tool got wrong at first.
+It works the same way on real projects. In December 2026 it reported [axios#11632](https://github.com/axios/axios/issues/11632) as taken and pointed to open pull request [#11633](https://github.com/axios/axios/pull/11633), whose description says it closes that issue. We left the issue alone. [More real cases](docs/real-workflow-cases.md) include ones the tool got wrong at first.
 
 ## Try it
 
@@ -47,6 +50,8 @@ uv run --locked --offline python examples/offline_demo.py
 ```
 
 The last command runs the demo without touching GitHub. If you want to check what you cloned, the [release notes](https://github.com/tajmaker/oss-contributor/releases/tag/preview-2026-12-25) name the exact commit.
+
+> The short answer shown above is newer than this release, which prints the JSON record instead. To get it now, install from the `dev` branch: leave out `--branch preview-2026-12-25`.
 
 Now look at an issue you were thinking of taking:
 
@@ -71,14 +76,20 @@ uv run --locked oss --login YOUR_LOGIN analyze 'OWNER/REPO#123'
 
 ## Reading the answer
 
-`analyze` prints JSON. Start with these fields:
+In a terminal, `analyze` and `inspect` print the short answer:
+
+- **Is it free?** `Probably not` means that an open pull request is linked or someone is assigned. `Unclear` means that something needs a human look, such as a merged pull request or a comment that sounds like a claim. `No sign that it is taken` is not permission.
+- **AI rules** has up to three sentences from the project's files, the strictest first. If no ban was recognized, there may still be one, so read the file.
+- **Open before you start** lists the originals, including the policy links the tool did not read.
+
+With `--json`, or when the output goes to a pipe or a file, you get the full record instead. Use `--text` to force the short answer, for example in a terminal that Python does not recognize, such as some Git Bash windows. These are the main fields of the record:
 
 | Field | What it tells you |
 | --- | --- |
 | `availability` | `occupied`: an open pull request is linked, or someone is assigned. `check discussion`: something needs a human look, such as a merged pull request or a comment that sounds like a claim. `no conflict found`: nothing was detected, which is not permission. |
 | `linked_pulls` | The pull requests linked in the timeline, with their state. |
 | `rules.ai` | `prohibited`: a clear ban was found. `review`: the tool is not sure, read the rules yourself. `unknown`: nothing about AI was found. `permitted` is rare and needs a one-line policy that says so. |
-| `rules.ai_quotes` | Up to eight sentences about AI from the project's files, bans first. |
+| `rules.ai_quotes` | Up to eight sentences about AI from the project's files: bans, then the strictest other limits. |
 | `rules.participation_signal` | `prohibited` if the guide clearly refuses outside pull requests. |
 | `rules.files`, `rules.unchecked_links` | The files it read, and the policy links it did not. Open both yourself. |
 

@@ -80,6 +80,21 @@
   `check discussion`, not `occupied`: it may have fixed only a part or merely
   referred to the issue. `prepare` then asks for a `discussion_note`.
   An open pull request still means `occupied`.
+- **AI policy:** `analyze`, `inspect` and JSON `export` show `ai_quotes`, the
+  sentences of the project's documents that restrict AI use, with their source.
+  `prepare` quotes the ban it refuses on. The handoff packet still contains no
+  policy text.
+- An unconditional ban on AI-made contributions is recognized as one sentence
+  among other text in a contribution guide, `AGENTS.md`, `GOVERNANCE.md` or an
+  AI policy in the root or `.github`, including common wordings such as
+  "we do not accept AI-generated code" and basic Russian ones. Previously the
+  whole document had to consist of known phrases. Conditional rules, quotations,
+  code and examples remain `review`. A standalone "see our AI policy" sentence
+  delegates to the linked document wherever it stands in the guide.
+- Links to files named with underscores, such as `AI_POLICY.md`, are now
+  followed. They were ignored, without a coverage warning, unless the link text
+  itself mentioned an AI policy.
+  Policy evaluator version 5 invalidates earlier review files.
 
 ### Added
 

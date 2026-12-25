@@ -46,9 +46,14 @@ bounded GitHub GETs     deterministic analysis
   found. Track AI policy and external submission rules separately; a nested
   or quoted denial is not automatically a project-wide rule. A handoff veto
   for external submissions requires a clear declaration in the effective
-  guide. Policy revisions include the evaluator version, which must change
+  guide. An AI veto requires an unconditional sentence in the effective guide,
+  a root or `.github` policy file, or a document one of them points to.
+  Policy revisions include the evaluator version, which must change
   when interpretation semantics change. Pattern matches are signals, not
   legal interpretations or consent.
+- `ai_policy.py`: line scan for visible sentences that restrict AI use. It skips
+  quotations, code and examples and never treats a conditional rule as a ban.
+  Sentences are kept in the local record so that the operator can read them.
 - `analysis.py`: deterministic feature extraction, availability and ranking.
   Only an open linked pull request or an assignee other than the operator means
   `occupied`; a merged pull request on an open issue asks for discussion review;

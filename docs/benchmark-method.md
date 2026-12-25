@@ -175,15 +175,23 @@ A03, an open competing PR, is still a hard block.
 In the harness, the oracle-aligned operator now leaves the review of a blocked
 availability case unfinished. The tool used to refuse these cases by itself.
 
+## Phase 6: bans inside ordinary prose
+
+Bans are now read sentence by sentence, so P03 (Russian) and P04 (prose) are
+HARD BLOCK. The combined view matches **24/34** and finds **9/10** hard
+blockers, without a false hard block; A04 is the deliberate exception above.
+The authors of the change had seen P03 and P04, so this is not independent
+evidence of recall. Other wordings were taken from published policies of
+yt-dlp, Zig, stb, OkHttp and Gentoo; see `tests/test_ai_quotes.py`.
+
 ## Limits seen outside the frozen suite
 
-Independent cases also found clear limitations beyond the frozen suite.
-For example, a guide containing the lines `No AI-generated contributions.`
-and `Run unit tests.` is REVIEW: the evaluator does not distinguish an
-unqualified policy sentence from an example inside arbitrary prose.
-`AI-generated patches are not accepted.` is also outside the recognized
-short forms. Read the original guide even when automated evidence is neutral,
-and refresh old cached classifications before acting.
+A ban is still recognized only in familiar English and basic Russian wordings.
+A ban limited to one area, such as a directory, counts as a ban on the whole
+project, and an exception stated in a later paragraph is not connected to it.
+Policies in tables or HTML are not quoted. Read the original guide even when
+automated evidence is neutral, and refresh old cached classifications before
+acting.
 
 Run the benchmark again on the exact checkout to reproduce this diagnostic.
 A first result in a synthetic fixture is not a live acceptance guarantee.

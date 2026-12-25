@@ -9,14 +9,17 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field
 
+from .ai_policy import AI, paragraphs, restrictions
 from .github import DiscoveryError, ScanLimit, repository
 
 PolicyState = Literal["unknown", "review", "permitted", "prohibited"]
 ParticipationSignal = Literal["unknown", "review", "prohibited"]
-POLICY_EVALUATOR_VERSION = 4
+POLICY_EVALUATOR_VERSION = 5
 MAX_POLICY_FILES = 24
 MAX_POLICY_LINKS = 8
 MAX_DOCUMENT_BYTES = 500_000
+MAX_AI_QUOTES = 8
+MAX_QUOTE_LENGTH = 300
 MAX_SYMLINK_BYTES = 4096
 GUIDE_DIRS = (".github", ".", "docs")
 DOCUMENT_ERRORS = (DiscoveryError, ValueError, KeyError, TypeError)
@@ -25,11 +28,6 @@ POLICY_FILE = re.compile(
     r"(?:generative[-_])?ai(?:[-_](?:policy|usage|guidelines|contributions?))?|"
     r"ai[-_]assisted[-_]contributions?|llm[-_](?:policy|guidelines)|license|licence|copying)"
     r"(?:\.(?:md|mdx|rst|txt|adoc))?",
-    re.I,
-)
-AI = re.compile(
-    r"\b(?:ai|llms?|copilot|chatgpt|claude|codex|artificial intelligence|"
-    r"(?:generative|language) models?|ии|искусственн\w* интеллект\w*)\b",
     re.I,
 )
 PERMIT = re.compile(
@@ -49,8 +47,10 @@ SCOPE_HEADING = re.compile(
     r"#{1,6}[ \t]+(?:AI (?:policy|guidelines)|contributing(?: guidelines)?)[ \t]*", re.I
 )
 AI_POINTER = re.compile(
-    r"(?:(?:see|follow|read) (?:our |the )?)?"
-    r"\[(?:AI (?:policy|guidelines)|LLM policy)\]\(<?[^<>\s)]+>?\)[.]?",
+    r"(?:(?:please )?(?:see|follow|read|review) (?:our |the )?|"
+    r"(?:the|our) (?:full )?(?:AI )?policy is (?:at|in) )?"
+    r"\[[^\[\]]*\b(?:AI[ _-](?:policy|guidelines)|LLM[ _-]policy)(?:\.\w+)?\]"
+    r"\(<?[^<>\s)]+>?\)[.]?",
     re.I,
 )
 PARTICIPATION_CUE = re.compile(
@@ -87,11 +87,23 @@ class GuideSymlink(BaseModel):
     tree_sha: str | None = None
 
 
+class PolicyQuote(BaseModel):
+    """A sentence from a policy document, for the operator to read in context.
+
+    `ban` marks an unconditional refusal in a document that binds the project.
+    """
+
+    source: str
+    text: str
+    ban: bool
+
+
 class Rules(BaseModel):
     license: str
     files: list[str]
     ai: PolicyState
     ai_sources: list[str]
+    ai_quotes: list[PolicyQuote] = Field(default_factory=list)
     participation_signal: ParticipationSignal = "unknown"
     participation_sources: list[str] = Field(default_factory=list)
     test_directory: bool
@@ -144,7 +156,7 @@ def authoritative_ai_file(path: str, guide: str | None, *, pointer=False) -> boo
     if path == guide:
         return True
     name = PurePosixPath(path).name.casefold().split(".")[0]
-    return "/" not in path and (
+    return PurePosixPath(path).parent.as_posix() in {".", ".github"} and (
         name in {"agents", "governance", "ai"}
         or (pointer and name == "readme")
         or name.startswith(("ai-", "ai_", "llm-", "llm_", "generative-ai", "generative_ai"))
@@ -158,9 +170,10 @@ def authoritative_ai_links(link_sources, base, guide, roots):
         path = unquote(source[len(base) :]) if source.startswith(base) else source
         if not authoritative_ai_file(path, guide, pointer=True):
             continue
-        lines = declaration_lines(doc.decode("utf-8", errors="replace"))
-        if len(lines) == 1 and AI_POINTER.fullmatch(lines[0]):
-            targets.update(policy_links(lines[0], source, root=policy_root(source, roots)))
+        for sentences, _ in paragraphs(doc.decode("utf-8", errors="replace")):
+            for sentence in sentences:
+                if AI_POINTER.fullmatch(sentence):
+                    targets.update(policy_links(sentence, source, root=policy_root(source, roots)))
     return targets
 
 
@@ -207,7 +220,10 @@ def policy_links(text, base, *, root=None):
                 or url.password
             ):
                 continue
-            if not (POLICY_LINK.search(label) or POLICY_LINK.search(unquote(url.path))):
+            # An underscore is a word character: AI_POLICY.md has to read as "AI POLICY.md".
+            if not any(
+                POLICY_LINK.search(name.replace("_", " ")) for name in (label, unquote(url.path))
+            ):
                 continue
             yield urlunsplit((url.scheme, url.netloc, url.path, "", ""))
         except ValueError:
@@ -666,11 +682,22 @@ def read_rules(api, repo, metadata):
     )
     ai_link_targets = authoritative_ai_links(link_sources, base, verified_guide, roots)
 
-    hard_ai_denial = any(
-        (authoritative_ai_file(path, verified_guide) or path in ai_link_targets)
-        and any(DENY.fullmatch(line) for line in policy_statements(text))
-        for path, text in ai_documents.items()
-    )
+    # Bans first, then dedicated AI policies and contribution guides.
+    ai_quotes = []
+    for path in sorted(ai_documents, key=policy_file_priority):
+        binding = authoritative_ai_file(path, verified_guide) or path in ai_link_targets
+        priority = policy_file_priority(path)[0]
+        ai_quotes.extend(
+            PolicyQuote(source=path, text=sentence[:MAX_QUOTE_LENGTH], ban=ban and binding)
+            for sentence, ban in restrictions(
+                ai_documents[path], rules_document=binding or priority < 2, ai_document=not priority
+            )
+        )
+    ai_quotes.sort(key=lambda quote: not quote.ban)
+    # A document that is also linked appears twice; keep one copy of each sentence.
+    ai_quotes = list({quote.text: quote for quote in reversed(ai_quotes)}.values())[::-1]
+    ai_quotes = ai_quotes[:MAX_AI_QUOTES]
+    hard_ai_denial = any(quote.ban for quote in ai_quotes)
     external, external_sources = participation(
         all_documents, effective_guide, guide_verified=verified_guide is not None
     )
@@ -735,6 +762,7 @@ def read_rules(api, repo, metadata):
         owner_default_status=owner_status,
         ai=ai,
         ai_sources=sorted(ai_documents),
+        ai_quotes=ai_quotes,
         participation_signal=external,
         participation_sources=external_sources,
         unread_files=sorted(unread),

@@ -143,7 +143,7 @@ def scan(
         failed = False
         for name in repos:
             try:
-                count = scan_repo(api, conn, name, languages, label, limit)
+                count, failures = scan_repo(api, conn, name, languages, label, limit)
             except ScanLimit:
                 raise
             except DiscoveryError as exc:
@@ -153,7 +153,11 @@ def scan(
                 typer.echo(f"{name}: unexpected response or invalid stored data.", err=True)
                 failed = True
             else:
-                typer.echo(f"{name}: {count} observed")
+                for failure in failures:
+                    typer.echo(failure, err=True)
+                failed |= bool(failures)
+                skipped = f", {len(failures)} not read" if failures else ""
+                typer.echo(f"{name}: {count} observed{skipped}")
         if failed:
             raise typer.Exit(1)
 

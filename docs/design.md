@@ -54,7 +54,9 @@ bounded GitHub GETs     deterministic analysis
   Missing timeline comments or a redacted cross-reference require discussion
   review. Only the latest snapshot is stored, not a raw transcript or
   complete history.
-- `storage.py`: transactional repository batches in SQLite. Earlier-started
+- `storage.py`: transactional repository batches in SQLite. A batch holds the
+  issues that were read completely; a failed one is reported and keeps its
+  previous record. Earlier-started
   observations cannot replace a later saved observation. A rejected refresh
   cannot emit a handoff; top-K shortlist retains at most K ranked records
   while evaluating all cached records. Full export still reads the full set.

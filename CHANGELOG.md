@@ -70,6 +70,12 @@
   unavailable. Previously one moved issue in the cache made every later scan of
   that repository fail. The redirect is reported, not followed.
 
+- `scan` saves the issues it could read when another one fails, is malformed or
+  exceeds the pagination limit, and when the request budget or rate limit runs
+  out midway. Failed issues are named, keep their previous record, and the
+  command still exits with status 1. Previously one such issue discarded every
+  observation for its repository.
+
 ### Added
 
 - Optional SOCKS proxy support with a locked dependency and concise startup errors.

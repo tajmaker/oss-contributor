@@ -1,8 +1,9 @@
 from datetime import UTC, datetime
+from functools import partial
 from itertools import islice
 
 from .analysis import observe, validate_issue
-from .github import DiscoveryError, GitHubStatus, repository
+from .github import DiscoveryError, GitHubStatus, ScanLimit, repository
 from .policies import read_rules
 from .storage import cached_open, find, save
 
@@ -12,10 +13,11 @@ GONE = {301, 404, 410}
 
 
 def scan_repo(api, conn, repo, languages, labels, limit):
+    """Return the number of open issues observed and a message for each failed one."""
     checked = datetime.now(UTC)
     metadata = api.public_repo(repo)
     if languages and (metadata.get("language") or "").casefold() not in languages:
-        return 0
+        return 0, []
     params = {"state": "open", "sort": "updated", "direction": "desc"}
     if labels:
         params["labels"] = ",".join(labels)
@@ -31,25 +33,42 @@ def scan_repo(api, conn, repo, languages, labels, limit):
     issues = list(islice(open_issues(), limit))
     seen = {issue["number"] for issue in issues}
     cached = list(islice((i for i in cached_open(conn, repo) if i.number not in seen), limit))
-    if issues or cached:
-        rules = read_rules(api, repo, metadata)
-        records = [observe(api, repo, issue, rules, checked) for issue in issues]
-        for previous in cached:
+    if not issues and not cached:
+        return 0, []
+    rules = read_rules(api, repo, metadata)
+
+    def reconcile(previous):
+        try:
+            raw = api.get(f"/repos/{repo}/issues/{previous.number}").json()
+        except GitHubStatus as exc:
+            if exc.status not in GONE:
+                raise
+            return previous.model_copy(
+                update={"state": "unavailable", "checked": checked, "rules": rules}
+            )
+        raw = validate_issue(raw, repo, number=previous.number)
+        return observe(api, repo, raw, rules, checked)
+
+    work = [(raw["number"], partial(observe, api, repo, raw, rules, checked)) for raw in issues]
+    work += [(issue.number, partial(reconcile, issue)) for issue in cached]
+    records = []
+    failures = []
+    try:
+        for number, observation in work:
             try:
-                raw = api.get(f"/repos/{repo}/issues/{previous.number}").json()
-            except GitHubStatus as exc:
-                if exc.status not in GONE:
-                    raise
-                record = previous.model_copy(
-                    update={"state": "unavailable", "checked": checked, "rules": rules}
-                )
-            else:
-                record = observe(
-                    api, repo, validate_issue(raw, repo, number=previous.number), rules, checked
-                )
-            records.append(record)
+                records.append(observation())
+            except ScanLimit as exc:
+                raise ScanLimit(
+                    f"{exc} {repo}: saved {len(records)} of {len(work)} issues."
+                ) from None
+            except DiscoveryError as exc:
+                failures.append(f"{repo}#{number}: {exc}")
+            except (ValueError, KeyError, TypeError):
+                failures.append(f"{repo}#{number}: unexpected response.")
+    finally:
+        # A failed issue keeps its previous record; completed ones are not lost with it.
         save(conn, records)
-    return len(issues)
+    return sum(record.number in seen for record in records), failures
 
 
 def split_key(key):

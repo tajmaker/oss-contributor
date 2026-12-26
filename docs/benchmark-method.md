@@ -187,6 +187,8 @@ yt-dlp, Zig, stb, OkHttp and Gentoo; see `tests/test_ai_quotes.py`.
 ## Limits seen outside the frozen suite
 
 A ban is still recognized only in familiar English and basic Russian wordings.
+Adding wordings helps little with projects that were not looked at while adding
+them, so the short answer relies on quoting the strictest sentence first.
 A ban limited to one area can count as a ban on the whole project when the
 limit is not in recognized words, and an exception stated in a later paragraph
 is not connected to it.

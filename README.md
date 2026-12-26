@@ -85,7 +85,7 @@ uv run --locked python examples/offline_demo.py
 In a terminal, `analyze` and `inspect` print the short answer:
 
 - **Is it free?** `Probably not` means that an open pull request is linked or someone is assigned. `Unclear` means that something needs a human look, such as a merged pull request or a comment that sounds like a claim. `No sign that it is taken` is not permission.
-- **AI rules** has up to three sentences from the project's files, the strictest first. If no ban was recognized, there may still be one, so read the file.
+- **AI rules** has up to three sentences from the project's files, the strictest first. The line above them says whether a ban was found, some AI use is refused, or the project accepts AI use with conditions. A ban in unusual words can come out as `some AI use is refused`, so read the file.
 - **Open before you start** lists the originals, including the policy links the tool did not read.
 
 With `--json`, or when the output goes to a pipe or a file, you get the full record instead. Use `--text` to force the short answer, for example in a terminal that Python does not recognize, such as some Git Bash windows. These are the main fields of the record:
@@ -111,7 +111,7 @@ The form records your own reasoning. It does not mean that a maintainer agreed. 
 
 - A pull request that never appeared in the issue's timeline is invisible to the tool.
 - An open pull request that only mentions the issue still makes it `occupied`.
-- Many AI bans are not recognized as bans. They come out as `review`, usually with the sentence quoted. So `review` can mean a ban: read the quotes and the file.
+- Many AI bans are not recognized as bans. They come out as `review`, usually with the sentence quoted among the first. So `review` can mean a ban: read the quotes and the file.
 - A ban and its exception are not connected when they stand in different sentences.
 - Rules on other websites are not read. The links it notices are listed in `rules.unchecked_links`.
 - CI runs on Linux and Windows. macOS is not tested.

@@ -116,6 +116,15 @@ REASON = re.compile(
 )
 ASIDE = re.compile(r" ?\([^()]*\)|, including [^;]*?,(?= (?:is|are|will|must|shall)\b)", re.I)
 LEAD = re.compile(r"^(?:additionally,? |please,? |you )+", re.I)
+# "We accept AI usage", "AI tools are welcome, but ...". Not "allowed for translations".
+# Used to word the short answer, never to decide the `ai` state.
+_AI_USE = rf"{AI_NAME}(?: tools?| usage| use|[- ]{_MADE} {_WORK})"
+ALLOWS = re.compile(
+    rf"\bwe (?:\w+ly )?(?:accept|allow|permit|welcome) (?:the use of )?{_AI_USE}\b"
+    rf"|(?:^|[;:,] )(?:{_AI_USE}|{_WORK} {_MADE} with (?:the (?:help|assistance|use) of )?{AI_NAME}"
+    r"(?: tools?)?) (?:is|are) (?:\w+ly )?(?:accepted|allowed|permitted|welcome)(?=[.,;:!]|$)",
+    re.I,
+)
 # Words that do not limit a ban, removed before looking for conditions.
 _NEUTRAL = re.compile(
     r"\beven (?:if|when)\b|\bincluding,? but not limited to\b"
@@ -218,7 +227,8 @@ _MAKES_WORK = re.compile(rf"\bagent(?:s|ic)?\b|\bcontribut\w+|\b{_WORK}|{_RU_WOR
 # What the contributor has to do, as opposed to words about responsibility in general.
 OBLIGATION = re.compile(
     r"\b(?:must|shall|ha(?:s|ve) to be|requir(?:e|es|ed)|never|cannot|only|without|themselves|"
-    r"yourself|non-negotiable|(?:by|from) (?:a|an) (?:\w+ )?human|human[- ](?:review\w*|written)|"
+    r"yourself|non-negotiable|(?:by|from) (?:a|an) (?:\w+ )?human|"
+    r"human[- ](?:review\w*|written|developers?|contributors?|authors?)|"
     r"do not|no|closed|rejected|должн\w*|обязан\w*|только|нельзя)\b|\bdon['’]t\b",
     re.I,
 )
@@ -354,6 +364,18 @@ def is_ban(sentence):
     return any(ban.search(refusal) for ban in BANS) and not CONDITION.search(
         _NEUTRAL.sub("", sentence)
     )
+
+
+def allows_ai(sentence):
+    """Whether a plain sentence says that AI use is accepted. Conditions may follow."""
+    return bool(ALLOWS.search(sentence)) and not re.search(
+        r"\b(?:if|unless|only|except\w*|former\w*|previous\w*)\b|\?", sentence, re.I
+    )
+
+
+def refuses_ai(sentence):
+    """Whether a plain sentence refuses some use of AI, perhaps only in part."""
+    return quote_order(sentence)[0] == REFUSE
 
 
 def names_ai(sentence):

@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from itertools import groupby
 from urllib.parse import quote
 
+from .ai_policy import allows_ai, refuses_ai
 from .analysis import CLAIM_LABELS, Issue
 from .policies import MAX_QUOTE_LENGTH
 from .storage import is_stale
@@ -140,6 +141,11 @@ def _ai_rules(rules):
         return "AI rules: a one-line policy allows AI use."
     if rules.ai == "unknown":
         return "AI rules: none found in the files that were read, which is not permission."
+    shown = [quote.text for quote in rules.ai_quotes[:MAX_QUOTES]]
+    if any(map(allows_ai, shown)):
+        return "AI rules: the project says it accepts AI use, with conditions. Read them."
+    if any(map(refuses_ai, shown)):
+        return "AI rules: some AI use is refused, and it may be all of it. Read these first."
     if rules.ai_quotes:
         return "AI rules: read them. No full ban was recognized, but one can be missed."
     if rules.ai_sources:

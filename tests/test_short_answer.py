@@ -135,6 +135,40 @@ def test_rules_are_described(issue, rules, expected):
     assert expected in answer(issue, width=200, rules=rules)
 
 
+@pytest.mark.parametrize(
+    "sentences,expected",
+    [
+        # Valhalla and Xarray accept AI use with conditions.
+        (
+            ["While we absolutely accept AI usage for Valhalla, we require the following:"],
+            "says it accepts AI use, with conditions",
+        ),
+        (
+            [
+                "Never post AI comments.",
+                "LLM generated contributions are welcome, but review them.",
+            ],
+            "says it accepts AI use, with conditions",
+        ),
+        (["AI tools are welcome for translations only."], "No full ban was recognized"),
+        (["We do not say that AI tools are allowed."], "No full ban was recognized"),
+        # A ban in words that is_ban does not know (openrc), and a partial refusal (Requests).
+        (
+            ["Use of generative AI/LLMs is strictly forbidden for all contributions to openrc."],
+            "some AI use is refused, and it may be all of it",
+        ),
+        (
+            ["Absolutely no unsupervised agentic tools like OpenClaw."],
+            "some AI use is refused, and it may be all of it",
+        ),
+        (["AI use must be disclosed."], "No full ban was recognized"),
+    ],
+)
+def test_heading_of_the_ai_rules_follows_the_quotes(issue, sentences, expected):
+    quotes = [{"source": "AI_POLICY.md", "text": text, "ban": False} for text in sentences]
+    assert expected in answer(issue, width=200, rules={"ai": "review", "ai_quotes": quotes})
+
+
 def test_quotes_are_limited_and_their_files_can_be_opened(issue):
     linked = "https://github.com/example/shared/blob/main/AI_POLICY.md"
     quotes = [

@@ -90,7 +90,9 @@ The CLI honors the configured proxy and does not silently bypass it.
   requirement, then other rules.
   `ban: true` marks an unconditional refusal in a document that binds the
   project, and only that makes `ai` `prohibited`. Recognized wordings are
-  familiar English and basic Russian ones; other bans stay `review`. The pull request template is
+  familiar English and basic Russian ones; other bans stay `review`. The short
+  answer then says that some AI use is refused, or that the project accepts it
+  with conditions, going by the sentences it shows. The pull request template is
   read too; the answers it offers, such as "I did not use AI", are never bans.
   Several templates in a `PULL_REQUEST_TEMPLATE` folder are not read, and
   policies in tables or HTML are not quoted. An exception stated in another

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- More wordings of a ban are recognized, such as "AI-generated/assisted content is
+  forbidden" and "the use of any AI tools for this project is prohibited".
+- Fewer false bans: a limit on large or unreviewed AI-made changes, on autonomous
+  agents or on text in issues, and a sentence that only opens a list ("is prohibited
+  for:"), no longer count as a ban on all AI-made contributions.
+- Review files made before this version have to be created again.
+
 ## 0.1.0
 
 The first version on PyPI. Changes since the source previews of December 2026:

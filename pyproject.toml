@@ -1,6 +1,6 @@
 [project]
 name = "oss-contributor"
-version = "0.1.0"
+version = "0.1.1"
 description = "Check whether a GitHub issue is taken and what the project's rules say about AI, before you write a patch"
 readme = "README.md"
 requires-python = ">=3.12"

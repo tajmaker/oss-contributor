@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - A failed read of the project's files no longer sounds as if there were no AI
   rules. The short answer says that the rules are not known and why, such as

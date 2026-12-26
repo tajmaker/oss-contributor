@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - **AI rules in the short answer:** when no ban is recognized, the heading now says
   that some AI use is refused, if a quoted sentence refuses it, or that the project

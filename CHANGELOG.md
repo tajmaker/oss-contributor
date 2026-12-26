@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- A failed read of the project's files no longer sounds as if there were no AI
+  rules. The short answer says that the rules are not known and why, such as
+  "HTTP 502" or "network failure", and `analyze` exits with status 1. `scan`
+  reports the repository as failed and keeps its earlier records.
+- Files and links that failed to load are shown with the reason. A list of files
+  that GitHub cut short and an unreadable shared guide of the owner are shown too.
+- The full record has two new fields, `files_error` and `read_errors`. Review files
+  made with 0.1.1 stay valid.
+
 ## 0.1.1
 
 - **AI rules in the short answer:** when no ban is recognized, the heading now says

@@ -135,6 +135,14 @@ def _evidence(issue):
 
 
 def _ai_rules(rules):
+    if rules.files_error:
+        return (
+            f"AI rules: not known. The project's files could not be read ({rules.files_error}), so "
+            "there may be a ban on AI or on outside pull requests. Run analyze again, or look in "
+            "the repository yourself."
+        )
+    if not rules.document_digests:
+        return "AI rules: not known. No contribution guide, README or policy file was read."
     if rules.ai == "prohibited":
         return "AI rules: a ban on AI-made contributions was found."
     if rules.ai == "permitted":
@@ -150,7 +158,12 @@ def _ai_rules(rules):
         return "AI rules: read them. No full ban was recognized, but one can be missed."
     if rules.ai_sources:
         return "AI rules: AI is mentioned, but no rule was recognized. Read the files below."
-    return "AI rules: none found, but not everything could be read."
+    if rules.read_errors or rules.unread_files or rules.unchecked_links:
+        return (
+            "AI rules: not known for sure. Some files or links could not be read, and the "
+            "rest does not mention AI. Look at those marked below."
+        )
+    return "AI rules: none found in the files that were read, which is not permission."
 
 
 def _to_open(issue):
@@ -175,12 +188,17 @@ def _to_open(issue):
         sources = [*sources, rules.contribution_guide]
     # A file found both in the repository and through a link is one document.
     unread = [*rules.unread_files, *rules.unchecked_links]
+    # What failed to load comes first: another run may read it.
+    unread = list(dict.fromkeys([*rules.read_errors, *unread]))
+    if not rules.document_digests:
+        yield f"{root} (its files were not read by oss)"
     documents = {rules.document_digests.get(path, path): path for path in reversed(sources)}
     for path in reversed(documents.values()):
         if path not in unread:
             yield link(path)
     for path in unread[:MAX_UNREAD]:
-        yield f"{link(path)} (not read by oss)"
+        reason = rules.read_errors.get(path)
+        yield f"{link(path)} (not read by oss{f': {reason}' if reason else ''})"
     if more := len(unread) - MAX_UNREAD:
         if more > 0:
             yield f"{more} more unread, listed in the full record"

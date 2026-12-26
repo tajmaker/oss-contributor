@@ -31,6 +31,19 @@ class GitHubStatus(DiscoveryError):
         super().__init__(f"GitHub returned HTTP {status} for {path}.")
 
 
+class NetworkFailure(DiscoveryError):
+    """No answer from GitHub after all attempts."""
+
+
+def failure_reason(exc):
+    """A few words on why a document is missing, for a record that is otherwise kept."""
+    if isinstance(exc, GitHubStatus):
+        return f"HTTP {exc.status}"
+    if isinstance(exc, NetworkFailure):
+        return "network failure"
+    return "unexpected response"
+
+
 def repository(value: str) -> str:
     if not re.fullmatch(REPO, value) or value.split("/")[-1] in {".", ".."}:
         raise DiscoveryError("Expected a GitHub repository in owner/name form.")
@@ -140,7 +153,7 @@ class GitHub:
                     )
             except httpx.TransportError:
                 if attempt == 2:
-                    raise DiscoveryError(f"Network failure while reading {path}.") from None
+                    raise NetworkFailure(f"Network failure while reading {path}.") from None
                 time.sleep(2**attempt)
                 continue
             if delay is not None:

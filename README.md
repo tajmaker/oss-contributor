@@ -97,6 +97,7 @@ With `--json`, or when the output goes to a pipe or a file, you get the full rec
 | `rules.ai` | `prohibited`: a clear ban was found. `review`: the tool is not sure, read the rules yourself. `unknown`: nothing about AI was found. `permitted` is rare and needs a one-line policy that says so. |
 | `rules.ai_quotes` | Up to eight sentences about AI from the project's files: bans, then the strictest other limits. |
 | `rules.participation_signal` | `prohibited` if the guide clearly refuses outside pull requests. |
+| `rules.files_error` | Why the project's files could not be read. Then its rules are not known, so run the command again. |
 | `rules.files`, `rules.unchecked_links` | The files it read, and the policy links it did not. Open both yourself. |
 
 `score` only sorts a list. It says nothing about whether a patch would be accepted. All commands and signals are described in the [reference](https://github.com/tajmaker/oss-contributor/blob/HEAD/docs/reference.md).

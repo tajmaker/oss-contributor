@@ -12,6 +12,13 @@ from .storage import cached_open, find, save
 GONE = {301, 404, 410}
 
 
+def unread_rules(rules):
+    return (
+        f"The project's files could not be read ({rules.files_error}), so its rules are not "
+        "known. Run the command again."
+    )
+
+
 def scan_repo(api, conn, repo, languages, labels, limit, login=None):
     """Return the number of open issues observed and a message for each failed one."""
     checked = datetime.now(UTC)
@@ -36,6 +43,9 @@ def scan_repo(api, conn, repo, languages, labels, limit, login=None):
     if not issues and not cached:
         return 0, []
     rules = read_rules(api, repo, metadata)
+    if rules.files_error:
+        # Earlier records may hold rules that this run could not see. Keep them.
+        raise DiscoveryError(unread_rules(rules))
 
     def reconcile(previous):
         try:

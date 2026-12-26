@@ -99,6 +99,12 @@ The CLI honors the configured proxy and does not silently bypass it.
   sentence is not connected to a ban, so read the original scopes rather than
   assuming a blanket prohibition. `unchecked_links` lists policy links that were
   not read.
+- **Failed reads:** `read_errors` names each file or link that failed to load and
+  why. If GitHub did not return the project's list of files, no rule was looked
+  for: `files_error` holds the reason, the short answer says that the rules are not
+  known, and `analyze` exits with status 1 after printing and saving what it found
+  about the issue. `scan` then saves nothing for that repository and keeps its
+  earlier records. `review-template` and `prepare` refuse. Run the command again.
 - **External PRs:** a separate observation of contribution rules.
   `prohibited` means a short, explicit refusal in the effective contribution
   guide. `review` points to guidance that requires interpretation; `unknown`

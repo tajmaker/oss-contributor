@@ -421,7 +421,7 @@ def test_policy_read_failure_preserves_partial_scan(upstream, run, monkeypatch, 
 
 def test_policy_tree_failure_keeps_issue_observation(upstream, run):
     upstream.extra_routes[f"{ROOT}/git/trees/main"] = httpx.Response(404)
-    record = json.loads(run("analyze", KEY))
+    record = json.loads(run("analyze", KEY, ok=False))
     assert record["rules"]["ai"] == "review"
     assert record["rules"]["coverage_limited"]
     assert json.loads(run("inspect", KEY))["rules"] == record["rules"]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The pull request template is read as a project rule. Many projects ask there to
+  confirm that no AI was used. Such an answer is quoted, but it is not a ban.
 - More wordings of a ban are recognized, such as "AI-generated/assisted content is
   forbidden" and "the use of any AI tools for this project is prohibited".
 - Fewer false bans: a limit on large or unreviewed AI-made changes, on autonomous

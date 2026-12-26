@@ -145,6 +145,8 @@ CONDITION = re.compile(
     r"(?:not|never|no longer|n['’]t) (?:\w+ )?(?:prohibit|forbid|ban|reject|declin|refus)\w*)\b|\?"
     # "... that is not tested", "... that the author cannot explain".
     rf"|\b(?:that|which) (?:(?!\b{AI_NAME}\b)[^,.]){{0,40}}(?:\b(?:not|never|cannot|no)\b|n['’]t\b)"
+    # What a contributor declares in a pull request form, which may offer other answers.
+    rf"|^\[[ x]?\]|\b(?:this|my) (?:{_WORK}|changes?) (?:does|do)(?: not|n['’]t)\b"
     # Only in conversations, not in the work itself.
     r"|\bin (?:the |your |our )?(?:issues?|discussions?|comments?|"
     r"(?:issue|commit|PR|pull request) (?:comments?|messages?|descriptions?|titles?))[.!]?$",

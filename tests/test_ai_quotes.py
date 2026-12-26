@@ -342,6 +342,43 @@ def test_lenient_sentences_do_not_count_as_limits(sentence):
     assert quote_order(sentence)[0] != REFUSE
 
 
+@pytest.mark.parametrize(
+    "path,read",
+    [
+        (".github/PULL_REQUEST_TEMPLATE.md", True),
+        ("pull_request_template.md", True),
+        ("examples/plugin/.github/PULL_REQUEST_TEMPLATE.md", False),
+    ],
+)
+def test_pull_request_form_is_read_as_a_rule(upstream, run, path, read):
+    upstream.files[path] = (
+        "<!-- No AI -->\n## Checklist\n\n- [ ] I did not use AI to write this code.\n\n"
+        "**No AI-assisted code contributions are allowed.**"
+    )
+    found = rules(run)
+    assert (path in found["files"]) is read
+    assert found["ai"] == ("prohibited" if read else "unknown")
+    assert [(quote["text"], quote["ban"]) for quote in found["ai_quotes"]] == [
+        ("No AI-assisted code contributions are allowed.", True),
+        ("[ ] I did not use AI to write this code.", False),
+    ] * read
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        "- [ ] No AI\n- [ ] AI-assisted, and I reviewed every line",
+        "- [ ] This PR does not contain AI-generated code.\n- [ ] It does, disclosed below.",
+        "- [ ] I wrote this. This PR does not contain AI-generated code.",
+    ],
+)
+def test_answers_offered_by_a_pull_request_form_are_not_bans(upstream, run, answers):
+    upstream.files[".github/PULL_REQUEST_TEMPLATE.md"] = f"## AI\n\n{answers}"
+    found = rules(run)
+    assert found["ai"] == "review"
+    assert found["ai_quotes"] and not any(quote["ban"] for quote in found["ai_quotes"])
+
+
 def test_vendored_projects_neither_give_rules_nor_use_up_the_link_limit(upstream, run):
     upstream.files["vendor/lib/CONTRIBUTING.md"] = (
         "We do not accept AI-generated code.\n"

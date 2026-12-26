@@ -22,13 +22,15 @@ MAX_AI_QUOTES = 8
 MAX_QUOTE_LENGTH = 300
 MAX_SYMLINK_BYTES = 4096
 GUIDE_DIRS = (".github", ".", "docs")
+PULL_TEMPLATE = "pull_request_template"
 # Copies of other projects bring their own rules, which do not apply here.
 VENDOR_DIRS = {"vendor", "node_modules", "third_party", "third-party", "thirdparty", "3rdparty"}
 DOCUMENT_ERRORS = (DiscoveryError, ValueError, KeyError, TypeError)
 POLICY_FILE = re.compile(
     r"(contributing(?:[-_](?:guidelines|guide|policy))?|agents|readme|governance|"
     r"(?:generative[-_])?ai(?:[-_](?:policy|usage|guidelines|contributions?))?|"
-    r"ai[-_]assisted[-_]contributions?|llm[-_](?:policy|guidelines)|license|licence|copying)"
+    r"ai[-_]assisted[-_]contributions?|llm[-_](?:policy|guidelines)|license|licence|copying|"
+    r"pull_request_template)"
     r"(?:\.(?:md|mdx|rst|txt|adoc))?",
     re.I,
 )
@@ -164,6 +166,8 @@ def authoritative_ai_file(path: str, guide: str | None, *, pointer=False) -> boo
     if path == guide:
         return True
     name = PurePosixPath(path).name.casefold().split(".")[0]
+    if name == PULL_TEMPLATE:
+        return PurePosixPath(path).parent.as_posix() in GUIDE_DIRS
     return PurePosixPath(path).parent.as_posix() in {".", ".github"} and (
         name in {"agents", "governance", "ai"}
         or (pointer and name == "readme")
@@ -293,7 +297,7 @@ def policy_file_priority(path):
     name = PurePosixPath(path).name.casefold().split(".")[0]
     if name.startswith(("ai", "generative-ai", "generative_ai", "llm")):
         priority = 0
-    elif name.startswith(("agents", "contributing")):
+    elif name.startswith(("agents", "contributing", PULL_TEMPLATE)):
         priority = 1
     else:
         priority = 2
@@ -581,6 +585,9 @@ def read_rules(api, repo, metadata):
         if entry.get("type") != "blob" or entry.get("mode") not in {"100644", "100755"}:
             continue
         if not POLICY_FILE.fullmatch(name):
+            continue
+        directory = "/".join(parents) or "."
+        if name.casefold().startswith(PULL_TEMPLATE) and directory not in GUIDE_DIRS:
             continue
         if "/" in path and name.casefold().split(".")[0] in {
             "readme",

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **AI rules in the short answer:** when no ban is recognized, the heading now says
+  that some AI use is refused, if a quoted sentence refuses it, or that the project
+  accepts AI use with conditions, if a quoted sentence says so.
+- The pull request template is read as a project rule. Many projects ask there to
+  confirm that no AI was used. Such an answer is quoted, but it is not a ban.
+- More wordings of a ban are recognized, such as "AI-generated/assisted content is
+  forbidden" and "the use of any AI tools for this project is prohibited".
+- Fewer false bans: a limit on large or unreviewed AI-made changes, on autonomous
+  agents or on text in issues, and a sentence that only opens a list ("is prohibited
+  for:"), no longer count as a ban on all AI-made contributions.
+- Conditions such as "the human developer understood every line" are quoted.
+- Review files made before this version have to be created again.
+
 ## 0.1.0
 
 The first version on PyPI. Changes since the source previews of December 2026:

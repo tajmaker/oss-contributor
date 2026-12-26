@@ -23,26 +23,30 @@ _WORK = (
     r"submissions?)\b(?![- ](?:comments?|messages?|descriptions?|titles?|reviews?))"
 )
 _MADE = (
-    r"(?:assisted|generated|written|authored|created|produced|made|derived?|sourced|output|"
-    r"aris(?:es?|ing) from)"
+    r"(?:assisted|generated|written|authored|created|produced|implemented|made|derived?|sourced|"
+    r"output|aris(?:es?|ing) from)"
 )
 # Work made with AI, in either word order, or the use of AI for that work.
 _AI_WORK = (
-    rf"(?:\b{AI_NAME}(?:[- ]{_MADE})?(?: (?:tools?|or|and|\w+ed))? {_WORK}"
+    # "AI-generated/assisted content", "AI-generated comments or code".
+    rf"(?:\b{AI_NAME}(?:[- ]{_MADE}(?:/\w+)?)?"
+    r"(?: (?:tools?|or|and|\w+ed|(?:comments?|issues?|text|docs|documentation|tests) (?:or|and)))? "
+    rf"{_WORK}"
     rf"|\b{_WORK}[^.]{{0,60}}\b{_MADE}\b[^.]{{0,60}}\b{AI_NAME}\b"
     rf"|\b(?:use|usage) of [^.]{{0,20}}\b{AI_NAME}\b[^.]{{0,60}} (?:for|in) [^.]{{0,20}}\b{_WORK})"
 )
 _NAMES = rf"{AI_NAME}(?: ?(?:/|,|and|or) ?(?:no )?{AI_NAME})*"
 # "... to write entire lines of code", "... in any form when contributing".
 _TO_MAKE_WORK = (
-    r"to (?:write|generate|create|produce|author) "
+    r"to (?:write|generate|create|produce|author|make) "
     rf"(?:(?:the|your|any|all|entire|whole|new|lines? of) )*{_WORK}"
 )
 _WHEN_CONTRIBUTING = (
     r"(?:in any (?:way|form)[^.]{0,30} )?(?:when|for) (?:submitting|contributing)\b"
 )
 _REFUSED = (
-    r"(?:not (?:be )?(?:accepted|allowed|permitted|welcome|merged|committed|submitted|considered)"
+    r"(?:not (?:be )?(?:accepted|acceptable|allowed|permitted|welcome|merged|committed|submitted|"
+    r"considered)"
     r"(?! (?:to|automatically|directly|blindly|into)\b)|"
     r"unacceptable|(?:be )?(?:prohibited|forbidden|banned|rejected|declined|closed))"
 )
@@ -54,10 +58,13 @@ _REFUSE = (
     r"refrain from (?:submitting|opening|sending|contributing|committing|using)|"
     r"(?:(?:do|does|will|can|must|shall|may)(?: not|n['’]t)|cannot|won['’]t|never) "
     r"(?:accept|allow|permit|merge|use|submit|open|send|contribute|commit|include|contain|"
-    r"incorporate))"
+    r"incorporate)|"
+    # Unlike "we do not consider AI-made code worse".
+    r"(?:will not|won['’]t) consider(?! the use\b))"
 )
 _MUST_NOT = r"(?:must not|may not|cannot|shall not|can['’]t)"
 _DO_NOT_USE = r"(?:do not|don['’]t|never|must not|cannot) use"
+_HERE = r"(?: (?:on|in|for|from) (?:this|the|our) (?:project|repository|codebase))?"
 BANS = [
     re.compile(pattern, re.I)
     for pattern in (
@@ -79,10 +86,13 @@ BANS = [
         rf"\b{_WORK} (?:you \w+ )?{_MUST_NOT} be {_MADE} (?:by|with|using) "
         rf"(?:an? |any )?{AI_NAME}\b",
         # "Codex and other AI code generators are not welcome on this project".
-        rf"\b{AI_NAME} (?:cod(?:e|ing) )?(?:tools?|generators?|assistants?|agents?) {_IS_REFUSED}"
-        r"(?: (?:on|in|for|from) (?:this|the|our) (?:project|repository|codebase))?[.!]?$",
+        rf"\b{AI_NAME} (?:cod(?:e|ing) )?(?:tools?|generators?|assistants?|agents?){_HERE} "
+        rf"{_IS_REFUSED}{_HERE}[.!]?$",
+        # "The use of any and all AI tools for this project is prohibited".
+        rf"^(?:the )?(?:use|usage) of (?:(?:any|all|any and all) )?{_NAMES}(?: tools?)?{_HERE} "
+        rf"{_IS_REFUSED}{_HERE}[.!]?$",
         # "No LLM-generated content, whether code or prose", "No AI / no LLMs for patches".
-        rf"^no {_NAMES}(?:[- ]{_MADE} {_WORK}| (?:tools? )?for [^.]{{0,30}}\b{_WORK})",
+        rf"^no {_NAMES}(?: or agent)?(?:[- ]{_MADE} {_WORK}| (?:tools? )?for [^.]{{0,30}}\b{_WORK})",
         # Complete short statements and headings: "Strict No LLM / No AI policy".
         rf"^(?:strict(?:ly)? )?no {_NAMES}(?: tools?| policy)?[.!]?$",
         rf"^{_NAMES}(?: tools?| usage| use)? {_IS_REFUSED}[.!]?$",
@@ -106,6 +116,15 @@ REASON = re.compile(
 )
 ASIDE = re.compile(r" ?\([^()]*\)|, including [^;]*?,(?= (?:is|are|will|must|shall)\b)", re.I)
 LEAD = re.compile(r"^(?:additionally,? |please,? |you )+", re.I)
+# "We accept AI usage", "AI tools are welcome, but ...". Not "allowed for translations".
+# Used to word the short answer, never to decide the `ai` state.
+_AI_USE = rf"{AI_NAME}(?: tools?| usage| use|[- ]{_MADE} {_WORK})"
+ALLOWS = re.compile(
+    rf"\bwe (?:\w+ly )?(?:accept|allow|permit|welcome) (?:the use of )?{_AI_USE}\b"
+    rf"|(?:^|[;:,] )(?:{_AI_USE}|{_WORK} {_MADE} with (?:the (?:help|assistance|use) of )?{AI_NAME}"
+    r"(?: tools?)?) (?:is|are) (?:\w+ly )?(?:accepted|allowed|permitted|welcome)(?=[.,;:!]|$)",
+    re.I,
+)
 # Words that do not limit a ban, removed before looking for conditions.
 _NEUTRAL = re.compile(
     r"\beven (?:if|when)\b|\bincluding,? but not limited to\b"
@@ -113,19 +132,33 @@ _NEUTRAL = re.compile(
     r"|\b(?:closed|rejected|declined|dropped|removed|deleted|blocked)(?: \w+)? without "
     r"(?:any |further |prior )*(?:review|notice|warning|discussion|comment|explanation)\b"
     r"|\byou (?:submit|contribute|open|send)\b"
+    r"|\b(?:partially|partly) or (?:entirely|fully|wholly)\b"
+    r"|\b(?:entirely|fully|wholly) or (?:partially|partly)\b"
+    r"|(?:\bnot|n['’]t) consider\b"
+    # "..., including those made by autonomous agents," widens a ban.
+    r"|, including [^;]*?,(?= (?:is|are|will|must|shall)\b)"
     r"|\bfully[- ]automated\b|\bwhen (?:submitting|contributing)\b",
     re.I,
 )
 CONDITION = re.compile(
     r"\b(?:unless|without|except\w*|only|if|when|where|until|however|but|provided|as long as|"
-    r"you|your|they|entirely|fully|purely|solely|wholly|primarily|mostly|largely|significant\w*|"
-    r"substantial\w*|low[- ](?:quality|effort)|slop|spam|mass|raw|blind\w*|"
+    r"you|your|they|entirely|fully|purely|solely|wholly|completely|exclusively|primarily|mostly|"
+    r"largely|heavily|large (?!language)|significant\w*|substantial\w*|100 ?%|"
+    r"low[- ](?:quality|effort)|slop|spam|mass|raw|blind\w*|verbatim|unmodified|autonomous(?:ly)?|unsupervised|unattended|"
+    r"with (?:no|little|minimal)|"
     r"(?:un|non-?)(?:reviewed|disclosed|verified|tested|checked|edited|attributed)|"
     r"should|might|would|some|certain|former\w*|previous\w*|we used to|"
     # Limits on the place or the manner: "in this directory", "as is", "to main".
     r"director(?:y|ies)|folders?|modules?|subsystems?|components?|critical|marked|label+ed|"
     r"as[- ]is|(?<!such )as an?|to (?:the )?(?:main|master)|propos\w*|consider(?:ing)?|"
-    r"(?:not|never|no longer|n['’]t) (?:\w+ )?(?:prohibit|forbid|ban|reject|declin|refus)\w*)\b|\?",
+    r"(?:not|never|no longer|n['’]t) (?:\w+ )?(?:prohibit|forbid|ban|reject|declin|refus)\w*)\b|\?"
+    # "... that is not tested", "... that the author cannot explain".
+    rf"|\b(?:that|which) (?:(?!\b{AI_NAME}\b)[^,.]){{0,40}}(?:\b(?:not|never|cannot|no)\b|n['’]t\b)"
+    # What a contributor declares in a pull request form, which may offer other answers.
+    rf"|^\[[ x]?\]|\b(?:this|my) (?:{_WORK}|changes?) (?:does|do)(?: not|n['’]t)\b"
+    # Only in conversations, not in the work itself.
+    r"|\bin (?:the |your |our )?(?:issues?|discussions?|comments?|"
+    r"(?:issue|commit|PR|pull request) (?:comments?|messages?|descriptions?|titles?))[.!]?$",
     re.I,
 )
 _RU_AI = re.compile(
@@ -194,7 +227,8 @@ _MAKES_WORK = re.compile(rf"\bagent(?:s|ic)?\b|\bcontribut\w+|\b{_WORK}|{_RU_WOR
 # What the contributor has to do, as opposed to words about responsibility in general.
 OBLIGATION = re.compile(
     r"\b(?:must|shall|ha(?:s|ve) to be|requir(?:e|es|ed)|never|cannot|only|without|themselves|"
-    r"yourself|non-negotiable|(?:by|from) (?:a|an) (?:\w+ )?human|human[- ](?:review\w*|written)|"
+    r"yourself|non-negotiable|(?:by|from) (?:a|an) (?:\w+ )?human|"
+    r"human[- ](?:review\w*|written|developers?|contributors?|authors?)|"
     r"do not|no|closed|rejected|должн\w*|обязан\w*|только|нельзя)\b|\bdon['’]t\b",
     re.I,
 )
@@ -314,7 +348,8 @@ def plain(sentence):
 
 def is_ban(sentence):
     """Whether a plain sentence refuses AI-made contributions unconditionally."""
-    if len(sentence) > MAX_BAN_LENGTH or EXAMPLE.search(sentence):
+    # A colon opens a list, so the ban covers only what follows: "is prohibited for:".
+    if len(sentence) > MAX_BAN_LENGTH or sentence.endswith(":") or EXAMPLE.search(sentence):
         return False
     if _RU_AI.search(sentence) and _RU_WORK.search(sentence) and _RU_BAN.search(sentence):
         return not _RU_CONDITION.search(sentence)
@@ -329,6 +364,18 @@ def is_ban(sentence):
     return any(ban.search(refusal) for ban in BANS) and not CONDITION.search(
         _NEUTRAL.sub("", sentence)
     )
+
+
+def allows_ai(sentence):
+    """Whether a plain sentence says that AI use is accepted. Conditions may follow."""
+    return bool(ALLOWS.search(sentence)) and not re.search(
+        r"\b(?:if|unless|only|except\w*|former\w*|previous\w*)\b|\?", sentence, re.I
+    )
+
+
+def refuses_ai(sentence):
+    """Whether a plain sentence refuses some use of AI, perhaps only in part."""
+    return quote_order(sentence)[0] == REFUSE
 
 
 def names_ai(sentence):

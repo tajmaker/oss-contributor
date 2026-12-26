@@ -125,7 +125,13 @@ def test_open_pull_request_can_be_opened(issue):
     [
         ({"ai": "prohibited"}, "a ban on AI-made contributions was found"),
         ({"ai": "permitted"}, "a one-line policy allows AI use"),
-        ({"ai": "review", "ai_sources": []}, "not everything could be read"),
+        ({"ai": "review", "ai_sources": []}, "none found in the files that were read"),
+        (
+            {"ai": "review", "ai_sources": [], "unread_files": ["AGENTS.md"]},
+            "not known for sure. Some files or links could not be read",
+        ),
+        # As saved by 0.1.1 after a failed read of the file list.
+        ({"ai": "review", "ai_sources": [], "document_digests": {}}, "AI rules: not known."),
         ({"ai": "review", "ai_sources": ["AGENTS.md"]}, "no rule was recognized"),
         ({"participation_signal": "prohibited"}, "the contribution guide refuses them"),
         ({"participation_signal": "review"}, "the rules mention them"),

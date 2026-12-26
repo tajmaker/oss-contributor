@@ -10,7 +10,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from pydantic import BaseModel, Field
 
 from .ai_policy import AI, DISCLOSE, REFUSE, paragraphs, restrictions
-from .github import DiscoveryError, ScanLimit, repository
+from .github import DiscoveryError, GitHubStatus, ScanLimit, failure_reason, repository
 
 PolicyState = Literal["unknown", "review", "permitted", "prohibited"]
 ParticipationSignal = Literal["unknown", "review", "prohibited"]
@@ -124,6 +124,10 @@ class Rules(BaseModel):
     policy_links: list[str] = Field(default_factory=list)
     unchecked_links: list[str] = Field(default_factory=list)
     coverage_limited: bool = False
+    # Why the project's list of files is missing. Then no rule was looked for at all.
+    files_error: str | None = None
+    # Files and links that failed to load, with the reason.
+    read_errors: dict[str, str] = Field(default_factory=dict)
     document_digests: dict[str, str] = Field(default_factory=dict)
     revision: str | None = None
     # Evidence only: a permissive AI rule is not an invitation to work on an issue.
@@ -560,6 +564,8 @@ def owner_default_guide(api, repo):
 def read_rules(api, repo, metadata):
     branch = metadata.get("default_branch") or ""
     tree = {}
+    files_error = None
+    read_errors = {}
     try:
         tree = api.get(
             f"/repos/{repo}/git/trees/{quote(branch, safe='')}", params={"recursive": 1}
@@ -570,9 +576,12 @@ def read_rules(api, repo, metadata):
             raise DiscoveryError("Unexpected GitHub tree.")
     except ScanLimit:
         raise
-    except DOCUMENT_ERRORS:
+    except DOCUMENT_ERRORS as exc:
         entries = []
         limited = True
+        files_error = failure_reason(exc)
+    if entries and limited:
+        read_errors[f"https://github.com/{repo}"] = "GitHub listed only a part of the files"
     candidates = {}
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
@@ -611,8 +620,8 @@ def read_rules(api, repo, metadata):
                 doc = read_document(api.get(f"/repos/{repo}/git/blobs/{entry['sha']}").json())
         except ScanLimit:
             raise
-        except DOCUMENT_ERRORS:
-            pass
+        except DOCUMENT_ERRORS as exc:
+            read_errors[path] = failure_reason(exc)
         if doc is None:
             unread.append(path)
         else:
@@ -650,6 +659,7 @@ def read_rules(api, repo, metadata):
     link_sources = {base + quote(path): doc for path, doc in documents.items()}
     owner_blob = None
     owner_tree_gap = None
+    owner_url = f"https://github.com/{repo.split('/')[0]}/.github"
     if not guide and not limited:
         try:
             guide, inherited, owner_blob, owner_root, effective_guide, guide_symlink = (
@@ -660,8 +670,12 @@ def read_rules(api, repo, metadata):
         except OwnerTreeIncomplete as exc:
             owner_tree_gap = exc.evidence
             inherited = None
-        except DOCUMENT_ERRORS:
+            read_errors[owner_url] = "unexpected response"
+        except DOCUMENT_ERRORS as exc:
             inherited = None
+            # Most owners have no shared guide: a missing repository is not a failure.
+            if not isinstance(exc, GitHubStatus) or exc.status != 404:
+                read_errors[owner_url] = failure_reason(exc)
         if inherited is not None:
             owner_status = "found"
             roots.append(owner_root)
@@ -670,6 +684,8 @@ def read_rules(api, repo, metadata):
         else:
             if guide_symlink is not None and guide:
                 unread.append(guide)
+            elif guide:
+                read_errors[guide] = "failed to load"
             limited = True
     alias_url = None
     effective_url = None
@@ -713,8 +729,9 @@ def read_rules(api, repo, metadata):
                 doc = read_link(api, url, repo, branch, documents)
         except ScanLimit:
             raise
-        except DOCUMENT_ERRORS:
+        except DOCUMENT_ERRORS as exc:
             doc = None
+            read_errors[url] = failure_reason(exc)
         if doc is None:
             unchecked.append(url)
         else:
@@ -799,8 +816,10 @@ def read_rules(api, repo, metadata):
         tree.get("sha") if isinstance(tree, dict) and tree.get("truncated") else None,
     ]
     revision = sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
-    if (owner_tree_gap is not None and not owner_tree_gap["sha"]) or (
-        guide_symlink and guide_symlink.status == "unresolved" and not guide_symlink.tree_sha
+    if (
+        files_error
+        or (owner_tree_gap is not None and not owner_tree_gap["sha"])
+        or (guide_symlink and guide_symlink.status == "unresolved" and not guide_symlink.tree_sha)
     ):
         # No trustworthy revision to bind a manual review to.
         revision = None
@@ -819,6 +838,8 @@ def read_rules(api, repo, metadata):
         policy_links=links,
         unchecked_links=unchecked,
         coverage_limited=limited,
+        files_error=files_error,
+        read_errors=read_errors,
         document_digests=digests,
         revision=revision,
         test_directory=any(

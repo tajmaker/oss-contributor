@@ -19,7 +19,7 @@ from rich.table import Table
 
 from . import storage
 from .answer import safe_text, short_answer
-from .discovery import refresh, scan_repo, split_key
+from .discovery import refresh, scan_repo, split_key, unread_rules
 from .github import (
     DEFAULT_REQUEST_BUDGET,
     DiscoveryError,
@@ -272,7 +272,18 @@ def inspect(ctx: typer.Context, key: str, as_json: AsJson = None):
 def analyze(ctx: typer.Context, key: str, as_json: AsJson = None):
     """Refresh one issue: is it free, what do the rules say, and what to read."""
     with session(ctx) as conn, connect() as api:
-        show(refresh(api, conn, key, ctx.obj.login), as_json)
+        issue = refresh(api, conn, key, ctx.obj.login)
+        show(issue, as_json)
+        if issue.rules.files_error:
+            raise typer.Exit(1)
+
+
+def refresh_with_rules(api, conn, key, login):
+    """A review needs the project's rules, so a failed read stops it here."""
+    issue = refresh(api, conn, key, login)
+    if issue.rules.files_error:
+        raise DiscoveryError(unread_rules(issue.rules))
+    return issue
 
 
 @app.command()
@@ -285,7 +296,7 @@ def review_template(
     with session(ctx) as conn:
         preflight_output(out)
         with connect() as api:
-            template = make_review_template(refresh(api, conn, key, ctx.obj.login))
+            template = make_review_template(refresh_with_rules(api, conn, key, ctx.obj.login))
             output(json.dumps(template, indent=2), out)
 
 
@@ -348,7 +359,7 @@ def prepare(
     with session(ctx) as conn:
         preflight_output(out)
         with connect() as api:
-            issue = refresh(api, conn, key, ctx.obj.login)
+            issue = refresh_with_rules(api, conn, key, ctx.obj.login)
             packet = prepare_reviewed(issue, raw)
             output(json.dumps(packet, indent=2), out)
 
